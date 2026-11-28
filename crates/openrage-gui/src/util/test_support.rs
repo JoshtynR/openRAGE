@@ -18,7 +18,11 @@ impl Scratch {
         static COUNTER: AtomicUsize = AtomicUsize::new(0);
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/tmp/openrage-gui-tests")
+            .join("..")
+            .join("..")
+            .join("target")
+            .join("tmp")
+            .join("openrage-gui-tests")
             .join(format!("{name}-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch folder");
