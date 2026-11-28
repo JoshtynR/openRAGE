@@ -370,3 +370,6 @@ mod tests {
         assert!(t.contains(&(SpanKind::Text, "text")));
     }
 }
+
+#[cfg(test)]
+mod behaviour;

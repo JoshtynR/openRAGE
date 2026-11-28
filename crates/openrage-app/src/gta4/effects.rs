@@ -470,3 +470,6 @@ mod tests {
         assert!(v[0].abs() < 1e-6 && (v[1] - 1.0).abs() < 1e-6);
     }
 }
+
+#[cfg(test)]
+mod rule_tests;

@@ -532,6 +532,9 @@ fn conjugate(q: [f32; 4]) -> [f32; 4] {
 }
 
 #[cfg(test)]
+mod more_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

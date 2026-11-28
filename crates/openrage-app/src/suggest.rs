@@ -641,6 +641,9 @@ pub fn rdr2_ped_candidates(game_dir: &Path, outfit_files: Vec<String>) -> Vec<Ca
 }
 
 #[cfg(test)]
+mod more_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

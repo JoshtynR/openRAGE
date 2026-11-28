@@ -509,3 +509,6 @@ pub fn uninstall(game_dir: &Path, group: &str) -> Result<Vec<Entry>> {
     let Some(mods) = rage_mods::mods_dir(game_dir) else { bail!("no mods folder") };
     Journal::new(&mods).undo_group(group)
 }
+
+#[cfg(test)]
+mod more_tests;

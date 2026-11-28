@@ -371,3 +371,6 @@ pub fn check_model_textures(
     }
     Ok(ModelCheck::Ok { grown })
 }
+
+#[cfg(test)]
+mod tests;

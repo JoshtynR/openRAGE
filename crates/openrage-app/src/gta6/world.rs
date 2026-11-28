@@ -895,6 +895,9 @@ impl<'a> Choice<'a> {
 }
 
 #[cfg(test)]
+mod more_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

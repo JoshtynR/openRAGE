@@ -170,4 +170,40 @@ mod tests {
         assert_eq!(read_placements(&format!("<modelName>hash_{:08X}</modelName>", h("a")))[0].0, h("a"));
         assert_eq!(kind_label("VMT_BUMPER_F"), "bumper f");
     }
+
+    #[test]
+    fn kind_labels_drop_the_prefix_and_the_underscores() {
+        assert_eq!(kind_label("VMT_BONNET"), "bonnet");
+        assert_eq!(kind_label("VMT_WHEEL_REAR_L"), "wheel rear l");
+        assert_eq!(kind_label("custom_KIND"), "custom kind");
+        assert_eq!(kind_label(""), "");
+    }
+
+    #[test]
+    fn no_model_names_means_no_placements() {
+        assert!(read_placements("").is_empty());
+        assert!(read_placements("<visibleMods><Item><type>VMT_BONNET</type></Item></visibleMods>").is_empty());
+    }
+
+    #[test]
+    fn an_item_keeps_only_its_own_bone_and_type() {
+        let xml = "<a><modelName>first</modelName><type>VMT_A</type><modelName>second</modelName><bone>b</bone></a>";
+        let p = read_placements(xml);
+        let h = |n: &str| rage_core::hash::joaat(n);
+        assert_eq!(p, [(h("first"), (None, Some("VMT_A".into()))), (h("second"), (Some("b".into()), None))]);
+    }
+
+    #[test]
+    fn empty_or_unclosed_values_are_missing() {
+        let p = read_placements("<modelName>m</modelName><bone>  </bone><type>VMT_X");
+        assert_eq!(p, [(rage_core::hash::joaat("m"), (None, None))]);
+        assert!(read_placements("<modelName>   </modelName>").is_empty());
+        assert!(read_placements("<modelName>unclosed").is_empty());
+    }
+
+    #[test]
+    fn mod_parts_of_a_game_without_archives_are_empty() {
+        let missing = Path::new(env!("CARGO_MANIFEST_DIR")).join("does-not-exist");
+        assert!(mod_parts(&missing, None, "sultan").is_empty());
+    }
 }

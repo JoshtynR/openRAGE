@@ -69,4 +69,81 @@ mod tests {
         let out = bake(&[0, 0, 0, 255], &pal, w, h, [0, 255, 255]);
         assert_eq!(out, vec![32, 0, 0, 255]);
     }
+
+    /// 64 wide, two rows: row 0 ramps red, row 1 ramps blue (4 per column, to 252).
+    fn palette() -> Vec<u8> {
+        let (w, h) = (64usize, 2usize);
+        let mut pal = vec![0u8; w * h * 4];
+        for x in 0..w {
+            let v = (x * 4).min(255) as u8;
+            pal[x * 4] = v;
+            pal[(w + x) * 4 + 2] = v;
+            pal[x * 4 + 3] = 255;
+            pal[(w + x) * 4 + 3] = 255;
+        }
+        pal
+    }
+
+    #[test]
+    fn a_tint_of_255_leaves_its_layer_out_and_the_shade_stays_grey() {
+        let out = bake(&[10, 100, 20, 77], &palette(), 64, 2, [255, 255, 255]);
+        assert_eq!(out, [100, 100, 100, 77]);
+    }
+
+    #[test]
+    fn a_shade_between_two_columns_is_interpolated() {
+        let out = bake(&[0, 128, 0, 255], &palette(), 64, 2, [0, 255, 255]);
+        assert_eq!(out, [142, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_tint_past_the_last_row_uses_the_last_row() {
+        let out = bake(&[0, 255, 0, 255], &palette(), 64, 2, [9, 255, 255]);
+        assert_eq!(out, [0, 0, 252, 255]);
+    }
+
+    #[test]
+    fn the_blue_mask_picks_the_third_tint() {
+        let out = bake(&[0, 255, 255, 255], &palette(), 64, 2, [0, 255, 1]);
+        assert_eq!(out, [0, 0, 252, 255]);
+    }
+
+    #[test]
+    fn a_half_mask_mixes_the_two_tints() {
+        let out = bake(&[128, 255, 0, 255], &palette(), 64, 2, [0, 1, 255]);
+        assert_eq!(out, [126, 0, 126, 255]);
+    }
+
+    #[test]
+    fn the_masks_apply_in_order_so_the_third_tint_wins_where_both_are_set() {
+        let out = bake(&[255, 255, 255, 255], &palette(), 64, 2, [0, 0, 1]);
+        assert_eq!(out, [0, 0, 252, 255]);
+    }
+
+    #[test]
+    fn every_pixel_is_coloured_on_its_own_and_keeps_its_alpha() {
+        let albedo = [0, 0, 0, 1, 0, 255, 0, 2, 0, 255, 0, 3];
+        let out = bake(&albedo, &palette(), 64, 2, [0, 255, 255]);
+        assert_eq!(out, [32, 0, 0, 1, 252, 0, 0, 2, 252, 0, 0, 3]);
+    }
+
+    #[test]
+    fn bytes_that_are_not_a_whole_pixel_are_dropped() {
+        assert_eq!(bake(&[0, 255, 0, 9, 1, 2], &palette(), 64, 2, [0, 255, 255]), [252, 0, 0, 9]);
+        assert!(bake(&[], &palette(), 64, 2, [0, 0, 0]).is_empty());
+    }
+
+    #[test]
+    fn without_a_palette_the_shade_stays_grey() {
+        assert_eq!(bake(&[0, 50, 0, 9], &[], 0, 0, [0, 1, 2]), [50, 50, 50, 9]);
+        assert_eq!(bake(&[0, 50, 0, 9], &palette(), 64, 0, [0, 1, 2]), [50, 50, 50, 9]);
+    }
+
+    #[test]
+    fn a_palette_narrower_than_the_ramp_uses_its_last_column() {
+        let mut pal = vec![0u8; 4 * 4];
+        pal[12..16].copy_from_slice(&[9, 8, 7, 255]);
+        assert_eq!(bake(&[0, 255, 0, 1], &pal, 4, 1, [0, 255, 255]), [9, 8, 7, 1]);
+        assert_eq!(bake(&[0, 0, 0, 1], &pal, 4, 1, [0, 255, 255]), [9, 8, 7, 1]);
+    }
 }

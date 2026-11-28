@@ -582,3 +582,6 @@ pub fn render_scene(items: &[SceneItem], camera: &Camera, width: usize, height: 
     }
     target.color
 }
+
+#[cfg(test)]
+mod tests;

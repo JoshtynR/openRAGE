@@ -201,4 +201,89 @@ mod tests {
         assert_eq!(out, "a\r\nb\r\n");
         assert_eq!(notes.len(), 1);
     }
+
+    fn lines(text: &str, cmds: &[TextCmd]) -> (String, Vec<String>) {
+        apply(text, cmds)
+    }
+
+    fn insert(before: bool, line: &str, condition: Condition, text: &str) -> TextCmd {
+        TextCmd::Insert { before, line: line.into(), condition, text: text.into() }
+    }
+
+    #[test]
+    fn an_insert_goes_next_to_the_first_matching_line_only() {
+        let (out, notes) = lines(
+            "a\nx\nx\nb\n",
+            &[insert(true, "x", Condition::Equal, "before"), insert(false, "x", Condition::Equal, "after")],
+        );
+        assert_eq!(out, "a\nbefore\nx\nafter\nx\nb\n");
+        assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn an_insert_by_prefix_or_mask() {
+        let (out, _) = lines(
+            "alpha\nbeta\n",
+            &[insert(false, "al", Condition::StartWith, "1"), insert(true, "b?t*", Condition::Mask, "2")],
+        );
+        assert_eq!(out, "alpha\n1\n2\nbeta\n");
+    }
+
+    #[test]
+    fn commands_that_match_nothing_leave_a_note_each() {
+        let cmds = [
+            insert(true, "none", Condition::Equal, "x"),
+            TextCmd::Replace { line: "none".into(), condition: Condition::StartWith, text: "y".into() },
+            TextCmd::Delete { line: "none*".into(), condition: Condition::Mask },
+        ];
+        let (out, notes) = lines("a\n", &cmds);
+        assert_eq!(out, "a\n");
+        assert_eq!(
+            notes,
+            [
+                "insert: no line matches \"none\"",
+                "replace: no line matches \"none\"",
+                "delete: no line matches \"none*\""
+            ]
+        );
+    }
+
+    #[test]
+    fn a_replace_changes_every_matching_line_and_a_delete_removes_them_all() {
+        let (out, _) = lines(
+            "k=1\nx\nk=2\n",
+            &[TextCmd::Replace { line: "k=".into(), condition: Condition::StartWith, text: "k=0".into() }],
+        );
+        assert_eq!(out, "k=0\nx\nk=0\n");
+        let (out, _) = lines("k=1\nx\nk=2\n", &[TextCmd::Delete { line: "k=?".into(), condition: Condition::Mask }]);
+        assert_eq!(out, "x\n");
+    }
+
+    #[test]
+    fn the_line_ending_and_the_final_newline_are_kept() {
+        let add = [TextCmd::Add("c".into())];
+        assert_eq!(lines("a\r\nb\r\n", &add).0, "a\r\nb\r\nc\r\n");
+        assert_eq!(lines("a\nb", &add).0, "a\nb\nc", "no newline at the end stays so");
+        assert_eq!(lines("a\r\nb", &add).0, "a\r\nb\r\nc");
+        assert_eq!(lines("", &add).0, "c\n", "a new file ends with a newline");
+    }
+
+    #[test]
+    fn comparisons_are_exact_for_equal_and_start_with() {
+        let (out, notes) = lines("Line\n", &[TextCmd::Delete { line: "line".into(), condition: Condition::Equal }]);
+        assert_eq!((out.as_str(), notes.len()), ("Line\n", 1), "equal is case sensitive");
+        let (out, _) = lines("Line\n", &[TextCmd::Delete { line: "Li*".into(), condition: Condition::Mask }]);
+        assert_eq!(out, "\n", "a mask is not");
+    }
+
+    #[test]
+    fn mask_sets_and_ranges() {
+        assert!(mask_matches("[a-c][0-9]*", "B7 and more"));
+        assert!(!mask_matches("[a-c]", "d"));
+        assert!(mask_matches("[a-]x", "-x"), "a dash at the end of a set is a character");
+        assert!(mask_matches("é?", "éa"), "characters, not bytes");
+        assert!(!mask_matches("a", ""));
+        assert!(mask_matches("", ""));
+        assert!(!mask_matches("", "a"));
+    }
 }

@@ -440,3 +440,6 @@ mod tests {
         assert_eq!(d.shaders[0].base_texture(), Some("shade"));
     }
 }
+
+#[cfg(test)]
+mod behaviour;

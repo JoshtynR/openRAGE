@@ -139,3 +139,108 @@ pub fn load(game_dir: &Path, keys: Option<Arc<GtaVKeys>>, vpath: &str) -> Result
     };
     from_bytes(&data)
 }
+
+#[cfg(test)]
+mod tests {
+    use rage_formats::texture::{Dimension, Format, Texture};
+    use rage_formats::ytd::{Layout, Stored, TextureDictionary};
+
+    use super::*;
+
+    fn ytd_file() -> Vec<u8> {
+        let mut texture = Texture {
+            name: "t".into(),
+            width: 4,
+            height: 4,
+            depth: 1,
+            levels: 1,
+            format: Format::B8G8R8A8_UNORM,
+            dimension: Dimension::Texture2D,
+            usage: 20,
+            data: Vec::new(),
+        };
+        texture.data = vec![0; texture.expected_size().unwrap()];
+        let mut root = vec![0u8; 64];
+        root[8] = 1;
+        let dict = TextureDictionary {
+            stored: vec![Stored { template: vec![0; Layout::Legacy.texture_size()], data_ptr: 0 }],
+            textures: vec![texture],
+            errors: Vec::new(),
+            layout: Layout::Legacy,
+            version: 13,
+            root,
+        };
+        rage_formats::ytd_write::rebuild(&dict).unwrap()
+    }
+
+    #[test]
+    fn metadata_files_are_recognised_by_extension_in_any_case() {
+        for name in ["a.ymap", "A.YTYP", "x/y.ymt", "c.cut", "d.pso", "e.#mt", "f.#typ", "g.rbf0"] {
+            assert!(is_metadata(name), "{name}");
+        }
+        for name in ["a.ydr", "ymap", "a.ymap.bak", ""] {
+            assert!(!is_metadata(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn encodings_have_readable_names() {
+        let all = [Encoding::Meta, Encoding::Pso, Encoding::Rbf, Encoding::Text];
+        assert_eq!(all.map(Encoding::name), ["RSC meta", "PSO", "RBF", "XML text"]);
+    }
+
+    #[test]
+    fn xml_text_is_passed_through() {
+        let xml = from_bytes(b"<CMapData><entities /></CMapData>").unwrap();
+        assert_eq!(xml.encoding, Encoding::Text);
+        assert_eq!(xml.text, "<CMapData><entities /></CMapData>");
+        assert_eq!(xml.root, None);
+        assert!(xml.errors.is_empty());
+    }
+
+    #[test]
+    fn xml_text_may_start_with_a_byte_order_mark_and_white_space() {
+        let xml = from_bytes(b"\xEF\xBB\xBF \r\n\t<a/>").unwrap();
+        assert_eq!(xml.encoding, Encoding::Text);
+        assert!(xml.text.ends_with("<a/>"));
+    }
+
+    #[test]
+    fn binary_xml_is_converted_with_its_root_name() {
+        let mut d = b"RBF0".to_vec();
+        d.extend([0, 0, 4, 0, b'r', b'o', b'o', b't', 0, 0, 0, 0, 1, 0]);
+        d.extend([1, 0x60, 1, 0, b'a', 1, 0, b'x']);
+        d.extend([0xFF, 0xFF]);
+        let xml = from_bytes(&d).unwrap();
+        assert_eq!((xml.encoding, xml.root.as_deref()), (Encoding::Rbf, Some("root")));
+        assert!(xml.text.contains("<root a=\"x\" />"), "{}", xml.text);
+        assert!(xml.errors.is_empty());
+    }
+
+    #[test]
+    fn unknown_content_is_not_metadata() {
+        for data in [&b""[..], b"   ", b"\x00\x01\x02", b"plain text", b"PSIN"] {
+            assert!(from_bytes(data).is_err(), "{data:?}");
+        }
+        assert_eq!(from_bytes(b"hello").unwrap_err().to_string(), "unknown metadata encoding");
+    }
+
+    #[test]
+    fn a_damaged_binary_xml_file_is_an_error() {
+        assert!(from_bytes(b"RBF0\x00").is_err());
+    }
+
+    #[test]
+    fn a_resource_that_is_not_a_meta_file_is_named_by_its_version() {
+        let e = from_bytes(&ytd_file()).unwrap_err();
+        assert_eq!(e.to_string(), "resource version 13 is not a meta file");
+        assert!(from_bytes(b"RSC7short").is_err());
+    }
+
+    #[test]
+    fn rdr2_files_are_read_like_the_others_when_they_are_text() {
+        let xml = from_bytes_rdr2(b"<x/>").unwrap();
+        assert_eq!((xml.encoding, xml.text.as_str()), (Encoding::Text, "<x/>"));
+        assert!(from_bytes_rdr2(b"nothing").is_err());
+    }
+}
