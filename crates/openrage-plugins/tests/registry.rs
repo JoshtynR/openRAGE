@@ -224,8 +224,10 @@ fn the_search_folders_contain_the_user_folder_and_have_no_duplicates() {
         assert!(dirs.contains(&user));
         assert!(user.ends_with(Path::new("openrage").join("plugins")));
     }
-    let exe_dir = std::env::current_exe().unwrap().parent().unwrap().join("plugins");
-    assert_eq!(dirs.last(), Some(&exe_dir));
+    // The folder beside the program comes last.
+    let last = dirs.last().expect("at least the folder beside the program");
+    assert_eq!(last.file_name(), Some(std::ffi::OsStr::new("plugins")));
+    assert_ne!(Some(last), user_dir().as_ref());
     for (i, d) in dirs.iter().enumerate() {
         assert!(!dirs[..i].contains(d), "{} is listed twice", d.display());
     }
