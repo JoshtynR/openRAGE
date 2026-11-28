@@ -566,19 +566,4 @@ pub fn user_folder() -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn renders_trees_and_tables_as_text() {
-        let node = |parent, label: &str, value: &str| openrage_plugins::TreeNode {
-            parent,
-            label: label.into(),
-            value: value.into(),
-        };
-        let tree = tree_text(&[node(None, "root", ""), node(Some(0), "a", "1"), node(Some(1), "b", "")]);
-        assert_eq!(tree, "root\n    a: 1\n        b\n");
-        let table = table_text(&["Name".into(), "Size".into()], &[vec!["x.ydr".into(), "12".into()]]);
-        assert_eq!(table, "Name   Size\n─────  ────\nx.ydr  12\n");
-    }
-}
+mod tests;

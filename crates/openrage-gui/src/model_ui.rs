@@ -627,3 +627,6 @@ pub(crate) fn load_clip_dictionary(vpath: &str) -> anyhow::Result<rage_formats::
     let game_dir = game_dir.ok_or_else(|| anyhow::anyhow!("no game folder"))?;
     openrage_app::anim::load_clips(&game_dir, keys, vpath)
 }
+
+#[cfg(test)]
+mod tests;

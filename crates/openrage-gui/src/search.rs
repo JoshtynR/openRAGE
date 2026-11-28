@@ -458,3 +458,6 @@ pub(crate) fn show_changes(ui: &AppWindow, changes: Vec<rage_mods::Change>, ms: 
     ui.set_status(SharedString::new());
     update_nav_buttons(ui);
 }
+
+#[cfg(test)]
+mod tests;

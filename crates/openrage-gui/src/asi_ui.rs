@@ -221,3 +221,6 @@ pub(crate) fn wire_asi(ui: &AppWindow) {
         })
     });
 }
+
+#[cfg(test)]
+mod tests;

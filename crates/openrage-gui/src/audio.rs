@@ -207,4 +207,123 @@ mod tests {
         o.seek(Duration::from_secs(10));
         assert!(o.finished());
     }
+
+    fn pcm(sample_rate: u32, channels: u16, samples: Vec<i16>) -> Arc<Pcm> {
+        Arc::new(Pcm { sample_rate, channels, samples })
+    }
+
+    #[test]
+    fn samples_are_scaled_to_the_range_of_one() {
+        let mut s = Samples { pcm: pcm(8, 1, vec![-32768, 0, 16384]), next: 0 };
+        assert_eq!(s.size_hint(), (3, Some(3)));
+        assert_eq!(s.next(), Some(-1.0));
+        assert_eq!(s.next(), Some(0.0));
+        assert_eq!(s.size_hint(), (1, Some(1)));
+        assert_eq!(s.next(), Some(0.5));
+        assert_eq!((s.next(), s.size_hint()), (None, (0, Some(0))));
+    }
+
+    #[test]
+    fn a_source_reports_the_format_of_its_sound() {
+        let s = Samples { pcm: pcm(22050, 2, vec![0; 44100]), next: 0 };
+        assert_eq!((s.channels().get(), s.sample_rate().get()), (2, 22050));
+        assert_eq!(s.current_span_len(), None);
+        assert_eq!(s.total_duration(), Some(Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_damaged_format_without_channels_or_rate_is_read_as_mono_at_one_hertz() {
+        let mut s = Samples { pcm: pcm(0, 0, vec![0; 4]), next: 0 };
+        assert_eq!((s.channels().get(), s.sample_rate().get()), (1, 1));
+        s.try_seek(Duration::from_secs(2)).unwrap();
+        assert_eq!(s.next, 0, "a frame is a second times a rate of zero");
+        assert_eq!(s.channel_count(), 1);
+    }
+
+    #[test]
+    fn silence_remembers_its_sound_and_does_not_play_it() {
+        let p = pcm(1, 1, vec![0; 10]);
+        let o = Output::silent(Arc::clone(&p), Duration::ZERO);
+        assert!(Arc::ptr_eq(o.pcm(), &p));
+        o.set_volume(0.5);
+        o.pause();
+        assert!(!o.is_playing() && !o.finished());
+    }
+
+    #[test]
+    fn a_paused_clock_stands_still_until_it_is_resumed() {
+        let o = Output::silent(pcm(1, 1, vec![0; 10]), Duration::from_secs(2));
+        o.pause();
+        let stopped = o.position();
+        assert!(stopped >= Duration::from_secs(2));
+        assert_eq!(o.position(), stopped);
+        o.resume();
+        assert!(o.is_playing());
+        assert!(o.position() >= stopped);
+    }
+
+    #[test]
+    fn seeking_a_paused_clock_keeps_it_paused() {
+        let o = Output::silent(pcm(1, 1, vec![0; 10]), Duration::ZERO);
+        o.pause();
+        o.seek(Duration::from_secs(4));
+        assert!(!o.is_playing());
+        assert_eq!(o.position(), Duration::from_secs(4));
+    }
+
+    #[test]
+    fn a_clock_starting_at_the_end_is_finished_and_not_playing() {
+        let o = Output::silent(pcm(1, 1, vec![0; 3]), Duration::from_secs(3));
+        assert!(o.finished() && !o.is_playing());
+    }
+
+    fn pixel(rgba: &[u8], width: usize, x: usize, y: usize) -> [u8; 4] {
+        let i = (y * width + x) * 4;
+        rgba[i..i + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn the_waveform_of_nothing_is_transparent() {
+        let out = waveform(&Pcm { sample_rate: 1, channels: 1, samples: Vec::new() }, 4, 6, [1, 2, 3]);
+        assert_eq!(out, vec![0; 4 * 6 * 4]);
+    }
+
+    #[test]
+    fn the_waveform_has_at_least_one_column_and_two_rows() {
+        assert_eq!(waveform(&pcm(1, 1, vec![0; 4]), 0, 0, [9; 3]).len(), 8);
+    }
+
+    #[test]
+    fn a_positive_level_fills_from_its_height_down_to_the_middle_line() {
+        let out = waveform(&pcm(1, 1, vec![16384; 4]), 2, 10, [10, 20, 30]);
+        for x in 0..2 {
+            assert_eq!(pixel(&out, 2, x, 1), [0; 4]);
+            for y in 2..=5 {
+                assert_eq!(pixel(&out, 2, x, y), [10, 20, 30, 255], "({x}, {y})");
+            }
+            assert_eq!(pixel(&out, 2, x, 6), [0; 4]);
+        }
+    }
+
+    #[test]
+    fn a_full_negative_level_reaches_the_last_row() {
+        let out = waveform(&pcm(1, 1, vec![-32768]), 1, 10, [1, 1, 1]);
+        assert_eq!(pixel(&out, 1, 0, 4), [0; 4]);
+        assert_eq!(pixel(&out, 1, 0, 5), [1, 1, 1, 255]);
+        assert_eq!(pixel(&out, 1, 0, 9), [1, 1, 1, 255]);
+    }
+
+    #[test]
+    fn opposite_channels_mix_to_a_line_in_the_middle() {
+        let out = waveform(&pcm(1, 2, vec![16384, -16384, 16384, -16384]), 1, 10, [7, 7, 7]);
+        let lit: Vec<usize> = (0..10).filter(|&y| pixel(&out, 1, 0, y)[3] == 255).collect();
+        assert_eq!(lit, vec![5]);
+    }
+
+    #[test]
+    fn each_column_shows_the_peak_of_its_share_of_the_sound() {
+        let out = waveform(&pcm(1, 1, vec![0, 0, 16384, 16384]), 2, 10, [5, 5, 5]);
+        let lit = |x: usize| (0..10).filter(|&y| pixel(&out, 2, x, y)[3] == 255).count();
+        assert_eq!((lit(0), lit(1)), (1, 4));
+    }
 }

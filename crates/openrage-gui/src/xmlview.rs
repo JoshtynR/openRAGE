@@ -485,3 +485,6 @@ pub fn set_theme(mode: i32) {
 pub fn set_accent() {
     OPEN.with(|o| o.borrow().iter().for_each(|(_, w)| crate::accent::apply(w)));
 }
+
+#[cfg(test)]
+mod tests;

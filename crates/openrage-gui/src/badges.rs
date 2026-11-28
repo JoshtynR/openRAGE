@@ -162,3 +162,6 @@ const KNOWN_NAMES: &[(&str, &str)] = &[
 fn known_name(ext: &str) -> &'static str {
     KNOWN_NAMES.iter().find(|(e, _)| *e == ext).map_or("", |(_, name)| name)
 }
+
+#[cfg(test)]
+mod tests;

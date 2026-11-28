@@ -101,3 +101,8 @@ pub(crate) fn set_busy_cancellable(ui: &AppWindow, status: String) {
     set_busy(ui, true, status);
     ui.set_cancellable(true);
 }
+
+#[cfg(test)]
+pub(crate) mod test_support;
+#[cfg(test)]
+mod tests;

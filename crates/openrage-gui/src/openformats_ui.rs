@@ -78,3 +78,6 @@ pub(crate) fn import(ui: &AppWindow) {
         });
     });
 }
+
+#[cfg(test)]
+mod tests;

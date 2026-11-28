@@ -127,3 +127,6 @@ pub fn set_accent() {
         }
     });
 }
+
+#[cfg(test)]
+mod tests;

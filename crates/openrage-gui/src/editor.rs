@@ -476,17 +476,4 @@ pub fn set_accent() {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keeps_line_endings_and_bom() {
-        let data = b"\xEF\xBB\xBF<a>\r\n  <b/>\t\r\n</a>\r\n";
-        let doc = Document::from_bytes("x/test.xml".into(), data).unwrap();
-        assert!(doc.crlf && doc.bom && doc.tab_mark && doc.locked_reason.is_empty());
-        assert_eq!(doc.text, "<a>\n  <b/>\u{a0}\n</a>\n");
-        assert_eq!(doc.encode(&show_tabs(&doc.text, true)), data);
-        assert_eq!(doc.encode(&doc.text), data);
-        assert!(Document::from_bytes("x/bin".into(), &[0, 1, 2, 0xFF, 0]).is_none());
-    }
-}
+mod tests;

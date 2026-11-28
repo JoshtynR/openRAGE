@@ -206,3 +206,6 @@ fn extract_message(result: anyhow::Result<openrage_app::extract::ExtractSummary>
         Err(e) => format!("Extraction failed: {e:#}"),
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -186,3 +186,6 @@ pub(crate) fn uninstall_selected_group(ui: &AppWindow) {
         });
     });
 }
+
+#[cfg(test)]
+mod tests;

@@ -141,3 +141,6 @@ pub(crate) fn wire_tools(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_open_tool(move |i| with_ui(&w, |ui| open_tool(ui, i.max(0) as usize)));
 }
+
+#[cfg(test)]
+mod tests;

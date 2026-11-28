@@ -255,3 +255,6 @@ fn load_models(
         models.insert(m, Kept { drawn: turn, ..kept(preview, false) });
     }
 }
+
+#[cfg(test)]
+mod tests;

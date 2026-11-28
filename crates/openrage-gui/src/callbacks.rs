@@ -954,3 +954,6 @@ fn row_copy_action(ui: &AppWindow, row: usize, action: &str) {
         ui.set_status(msg.into());
     }
 }
+
+#[cfg(test)]
+mod tests;
