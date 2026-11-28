@@ -1703,3 +1703,10 @@ FX_CS_spit:effect1_0 0 1205 500 500 0 0 0 0 0 0 0\n[/EFFECTS]\n[DURATION]\n2000\
         assert_eq!(moved.value(1, 0.0), Some([0.0, 0.0, 0.0, 1.0]));
     }
 }
+
+#[cfg(test)]
+mod assembly_tests;
+#[cfg(test)]
+mod model_tests;
+#[cfg(test)]
+mod parser_tests;

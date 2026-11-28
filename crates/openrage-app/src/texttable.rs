@@ -165,4 +165,118 @@ mod tests {
         assert_eq!(n, 1);
         assert_eq!(from_text(Kind::Gxt2, &text).unwrap(), data);
     }
+
+    #[test]
+    fn files_are_recognised_by_extension_in_any_case() {
+        assert_eq!(Kind::of("american.GXT2"), Some(Kind::Gxt2));
+        assert_eq!(Kind::of("a.nametable"), Some(Kind::NameTable));
+        assert_eq!(Kind::of("american.gxt"), Some(Kind::Gxt));
+        assert_eq!(Kind::of("gxt"), None);
+        assert_eq!(Kind::of("a.txt"), None);
+        assert!(is_text_table("x/y.Gxt2"));
+        assert!(!is_text_table("x/y.oxt"));
+    }
+
+    #[test]
+    fn every_kind_has_a_name_and_a_text_extension() {
+        let all = [Kind::Gxt2, Kind::NameTable, Kind::Gxt];
+        assert_eq!(all.map(Kind::name), ["GXT2 text table", "name table", "GTA IV text table"]);
+        assert_eq!(all.map(Kind::text_extension), ["oxt", "txt", "txt"]);
+    }
+
+    #[test]
+    fn known_labels_are_shown_by_name_and_unknown_ones_by_hash() {
+        rage_formats::names::register(["ZZ_TEXT_LABEL"]);
+        let data = gxt2::write(&[
+            gxt2::Entry { hash: joaat("ZZ_TEXT_LABEL"), text: "Known".into() },
+            gxt2::Entry { hash: 0x0000_0042, text: "Unknown".into() },
+        ]);
+        let (text, n) = to_text(Kind::Gxt2, &data).unwrap();
+        assert_eq!(n, 2);
+        assert!(text.contains("\tZZ_TEXT_LABEL = Known\n"), "{text}");
+        assert!(text.contains("\t0x00000042 = Unknown\n"));
+        assert_eq!(from_text(Kind::Gxt2, &text).unwrap(), data);
+    }
+
+    #[test]
+    fn a_label_whose_name_does_not_hash_to_it_stays_a_hash() {
+        assert_eq!(label_name(0xDEAD_BEEF), None);
+    }
+
+    #[test]
+    fn a_damaged_gxt2_is_an_error() {
+        assert!(to_text(Kind::Gxt2, b"nope").is_err());
+        let data = gxt2::write(&[gxt2::Entry { hash: 1, text: "Hello".into() }]);
+        assert!(to_text(Kind::Gxt2, &data[..data.len() - 3]).is_err());
+        assert!(to_text(Kind::Gxt2, &[]).is_err());
+    }
+
+    #[test]
+    fn an_edited_gxt2_text_with_a_bad_line_is_an_error() {
+        assert!(from_text(Kind::Gxt2, "Version 2 30\n{\n\tno equals sign\n}\n").is_err());
+        assert!(from_text(Kind::Gxt2, "\t0xZZ = x\n").is_err());
+    }
+
+    #[test]
+    fn an_empty_name_table_has_no_names() {
+        assert_eq!(to_text(Kind::NameTable, b"").unwrap(), (String::new(), 0));
+        assert_eq!(from_text(Kind::NameTable, "").unwrap(), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn a_name_table_without_a_final_terminator_still_reads() {
+        let (text, n) = to_text(Kind::NameTable, b"one\0two").unwrap();
+        assert_eq!((text.as_str(), n), ("one\ntwo\n", 2));
+    }
+
+    #[test]
+    fn name_table_names_with_backslashes_and_line_breaks_survive_the_text_form() {
+        let data = b"a\\b\0c\nd\0".to_vec();
+        let (text, n) = to_text(Kind::NameTable, &data).unwrap();
+        assert_eq!((text.as_str(), n), ("a\\\\b\nc\\nd\n", 2));
+        assert_eq!(from_text(Kind::NameTable, &text).unwrap(), data);
+    }
+
+    #[test]
+    fn a_name_in_a_name_table_cannot_contain_a_nul() {
+        let e = from_text(Kind::NameTable, "ok\nbad\0name\n").unwrap_err();
+        assert_eq!(e.to_string(), "names cannot contain NUL characters");
+    }
+
+    #[test]
+    fn gta4_tables_round_trip_through_their_text() {
+        let tables = vec![rage_formats::gxt::Table {
+            name: "MAIN".into(),
+            entries: vec![(0x10, "First".into()), (0x20, "Zwei\nZeilen".into())],
+        }];
+        let data = rage_formats::gxt::write(&tables);
+        let (text, n) = to_text(Kind::Gxt, &data).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(text, "[MAIN]\n\t0x00000010 = First\n\t0x00000020 = Zwei\\nZeilen\n");
+        assert_eq!(from_text(Kind::Gxt, &text).unwrap(), data);
+    }
+
+    #[test]
+    fn the_entries_of_all_gta4_tables_are_counted() {
+        let table = |name: &str, n: u32| rage_formats::gxt::Table {
+            name: name.into(),
+            entries: (0..n).map(|i| (i + 1, "x".into())).collect(),
+        };
+        let data = rage_formats::gxt::write(&[table("A", 2), table("B", 3)]);
+        assert_eq!(to_text(Kind::Gxt, &data).unwrap().1, 5);
+    }
+
+    #[test]
+    fn damaged_gta4_input_is_an_error() {
+        assert!(to_text(Kind::Gxt, b"not a table").is_err());
+        assert!(from_text(Kind::Gxt, "\tno table = x\n").is_err());
+        assert!(from_text(Kind::Gxt, "[TOOLONGNAME]\n").is_err());
+    }
+
+    #[test]
+    fn something_that_is_not_a_text_table_resource_is_an_error() {
+        let res = rage_resource::Resource { version: 1, system: vec![0; 8], graphics: Vec::new() };
+        assert!(rdr2_to_text(&res).is_err());
+        assert!(!is_rdr2_text_table("global.gxt2"));
+    }
 }

@@ -686,3 +686,6 @@ mod tests {
         assert_eq!(back[0].assets[1].tints[0], 9);
     }
 }
+
+#[cfg(test)]
+mod more_tests;

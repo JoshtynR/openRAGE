@@ -210,3 +210,25 @@ pub fn human_size(n: u64) -> String {
     }
     if u == 0 { format!("{n}B") } else { format!("{v:.1}{}", UNITS[u]) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::human_size;
+
+    #[test]
+    fn sizes_are_shown_with_one_decimal_from_a_kilobyte() {
+        assert_eq!(human_size(0), "0B");
+        assert_eq!(human_size(312), "312B");
+        assert_eq!(human_size(1023), "1023B");
+        assert_eq!(human_size(1024), "1.0K");
+        assert_eq!(human_size(1536), "1.5K");
+        assert_eq!(human_size(5 * 1024 * 1024), "5.0M");
+        assert_eq!(human_size(3 << 30), "3.0G");
+        assert_eq!(human_size(1 << 40), "1.0T");
+    }
+
+    #[test]
+    fn huge_sizes_stay_in_terabytes() {
+        assert_eq!(human_size(2048 << 40), "2048.0T");
+    }
+}

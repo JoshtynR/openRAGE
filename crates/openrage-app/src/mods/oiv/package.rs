@@ -456,3 +456,6 @@ mod tests {
         assert!(parse_assembly(&other).is_err());
     }
 }
+
+#[cfg(test)]
+mod more_tests;

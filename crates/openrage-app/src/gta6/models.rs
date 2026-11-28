@@ -286,6 +286,9 @@ fn turned(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
 }
 
 #[cfg(test)]
+mod more_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use rage_core::hash::joaat;

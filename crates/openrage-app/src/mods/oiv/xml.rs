@@ -398,3 +398,6 @@ mod tests {
         assert!(apply(DLCLIST, &XmlCmd::Remove { xpath: "/Nope".into() }).is_err());
     }
 }
+
+#[cfg(test)]
+mod more_tests;

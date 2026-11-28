@@ -162,4 +162,63 @@ mod tests {
         switched.game_dir = Some(PathBuf::from("/games/RDR2"));
         assert!(switched.known_games().contains(&PathBuf::from("/games/GTA V")), "switching keeps GTA V");
     }
+
+    #[test]
+    fn every_setting_is_read() {
+        let cfg = Config::parse(
+            "game_dir=/g/one\ngame=/g/two\ndefault_game=/g/two\nmagic_path=/k/magic.dat\ntheme=dark\naccent=#ff8800\n\
+             history_window=true\ntext_size=125\nfile_view=icons\nwrite_in_game=/g/one\nasi_hint_off=/g/two\n\
+             plugin=strings:read-game+write-mods\nplugin=bare\nunknown=1\nno equals sign\n",
+        );
+        assert_eq!(cfg.game_dir.as_deref(), Some(std::path::Path::new("/g/one")));
+        assert_eq!(cfg.games, [PathBuf::from("/g/two"), PathBuf::from("/g/one")]);
+        assert_eq!(cfg.default_game.as_deref(), Some(std::path::Path::new("/g/two")));
+        assert_eq!(cfg.magic_path.as_deref(), Some(std::path::Path::new("/k/magic.dat")));
+        assert_eq!((cfg.theme.as_deref(), cfg.accent.as_deref()), (Some("dark"), Some("#ff8800")));
+        assert_eq!(
+            (cfg.history_window, cfg.text_size, cfg.file_view.as_deref()),
+            (Some(true), Some(125), Some("icons"))
+        );
+        assert_eq!(cfg.write_in_game, [PathBuf::from("/g/one")]);
+        assert_eq!(cfg.asi_hint_off, [PathBuf::from("/g/two")]);
+        assert_eq!(
+            cfg.plugins,
+            [("strings".to_owned(), "read-game+write-mods".to_owned()), ("bare".to_owned(), String::new())]
+        );
+    }
+
+    #[test]
+    fn values_are_trimmed_and_bad_numbers_are_ignored() {
+        let cfg = Config::parse("  theme  =  light  \ntext_size=big\nhistory_window=yes\nplugin= a : b \n");
+        assert_eq!(cfg.theme.as_deref(), Some("light"));
+        assert_eq!(cfg.text_size, None);
+        assert_eq!(cfg.history_window, Some(false), "only `true` is true");
+        assert_eq!(cfg.plugins, [("a".to_owned(), "b".to_owned())]);
+    }
+
+    #[test]
+    fn empty_settings_are_the_defaults() {
+        let cfg = Config::parse("");
+        assert!(cfg.game_dir.is_none() && cfg.games.is_empty() && cfg.plugins.is_empty());
+        assert!(cfg.known_games().is_empty());
+    }
+
+    #[test]
+    fn a_game_is_remembered_once() {
+        let mut cfg = Config::default();
+        cfg.remember_game(std::path::Path::new("/g/a"));
+        cfg.remember_game(std::path::Path::new("/g/b"));
+        cfg.remember_game(std::path::Path::new("/g/a"));
+        assert_eq!(cfg.games, [PathBuf::from("/g/a"), PathBuf::from("/g/b")]);
+    }
+
+    #[test]
+    fn the_open_game_comes_first_in_the_known_games_without_duplicates() {
+        let cfg = Config {
+            game_dir: Some(PathBuf::from("/g/b")),
+            games: vec![PathBuf::from("/g/a"), PathBuf::from("/g/b"), PathBuf::from("/g/c")],
+            ..Config::default()
+        };
+        assert_eq!(cfg.known_games(), [PathBuf::from("/g/b"), PathBuf::from("/g/a"), PathBuf::from("/g/c")]);
+    }
 }

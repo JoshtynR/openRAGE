@@ -518,3 +518,6 @@ fn vertex_blend(bone_map: &dyn Fn(usize) -> Option<usize>, i: &[f32; 4], w: &[f3
     }
     b
 }
+
+#[cfg(test)]
+mod tests;

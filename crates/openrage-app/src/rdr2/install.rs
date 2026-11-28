@@ -396,3 +396,6 @@ mod tests {
         fs::remove_dir_all(&game).ok();
     }
 }
+
+#[cfg(test)]
+mod more_tests;

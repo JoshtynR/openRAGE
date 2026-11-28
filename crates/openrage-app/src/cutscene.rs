@@ -330,3 +330,6 @@ mod tests {
         assert_eq!(actor_clips(&actors, &dict), vec![Some(1), Some(0), Some(3), None]);
     }
 }
+
+#[cfg(test)]
+mod xml_tests;

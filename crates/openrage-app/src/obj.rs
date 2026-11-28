@@ -1328,3 +1328,6 @@ mod tests {
         assert!(Weights::from_meshes(&[rage_formats::drawable::Mesh::default()]).is_none());
     }
 }
+
+#[cfg(test)]
+mod behaviour;

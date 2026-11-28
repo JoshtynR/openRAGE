@@ -681,3 +681,6 @@ mod tests {
         assert_eq!(s, vec![[1.0; 4]]);
     }
 }
+
+#[cfg(test)]
+mod behaviour;

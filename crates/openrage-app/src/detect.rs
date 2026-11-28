@@ -208,4 +208,12 @@ mod tests {
             [PathBuf::from("/home/user/.local/share/Steam"), PathBuf::from("D:\\SteamLibrary")]
         );
     }
+
+    #[test]
+    fn library_lines_without_a_path_are_skipped() {
+        let vdf = "\"path\"\n\"label\"\t\"path\"\n\t\"path\"\t\"/a b/c\"\n\"contentid\"\t\"1\"\n  \"path\"  \"E:\\\\Games\\\\Steam\"\n";
+        assert_eq!(library_paths(vdf), [PathBuf::from("/a b/c"), PathBuf::from("E:\\Games\\Steam")]);
+        assert!(library_paths("").is_empty());
+        assert!(library_paths("\"libraryfolders\"\n{\n}").is_empty());
+    }
 }

@@ -2322,6 +2322,9 @@ fn rooted_skeleton(frags: &rage_rpf::Rpf8, name: &str) -> Option<Option<drawable
 }
 
 #[cfg(test)]
+mod unit;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

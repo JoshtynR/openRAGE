@@ -241,4 +241,207 @@ mod tests {
             assert!((a[k] - b[k]).abs() < 1e-5, "{a:?} {b:?}");
         }
     }
+
+    fn bone(name: &str, tag: u16, parent: i16, translation: [f32; 3]) -> Bone {
+        Bone { name: name.into(), tag, parent, translation, rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3] }
+    }
+
+    fn chain() -> Skeleton {
+        Skeleton {
+            bones: vec![
+                bone("root", 10, -1, [0.0; 3]),
+                bone("mid", 11, 0, [1.0, 0.0, 0.0]),
+                bone("tip", 12, 1, [1.0, 0.0, 0.0]),
+            ],
+        }
+    }
+
+    fn track(bone: u16, track: u8, format: u8) -> BoneTrack {
+        BoneTrack { bone, format, track, ..Default::default() }
+    }
+
+    fn close(a: [f32; 3], b: [f32; 3]) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
+    }
+
+    #[test]
+    fn at_rest_every_skin_matrix_is_the_identity() {
+        let skeleton = chain();
+        let animation = Animation::empty();
+        let binding = Binding::new(&skeleton, &animation);
+        assert_eq!(binding.animated_bones(), 0);
+        for m in binding.skin(&skeleton, &animation, 0.0) {
+            for (got, want) in m.iter().zip(math::IDENTITY) {
+                assert!((got - want).abs() < 1e-5, "{m:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_moved_bone_carries_its_children() {
+        let skeleton = chain();
+        let animation = Animation::from_frames(
+            1,
+            0.0,
+            vec![track(11, TRACK_BONE_TRANSLATION, 0)],
+            vec![vec![[1.0, 2.0, 0.0, 0.0]]],
+        );
+        let binding = Binding::new(&skeleton, &animation);
+        assert_eq!(binding.animated_bones(), 1);
+        let skin = binding.skin(&skeleton, &animation, 0.0);
+        assert!(close(math::transform_point(&skin[0], [5.0, 5.0, 5.0]), [5.0, 5.0, 5.0]));
+        assert!(close(math::transform_point(&skin[1], [0.0; 3]), [0.0, 2.0, 0.0]));
+        assert!(close(math::transform_point(&skin[2], [0.0; 3]), [0.0, 2.0, 0.0]));
+    }
+
+    #[test]
+    fn rotation_and_scale_tracks_pose_the_bone() {
+        let skeleton = chain();
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        let animation = Animation::from_frames(
+            1,
+            0.0,
+            vec![track(10, TRACK_BONE_ROTATION, 1), track(11, TRACK_BONE_SCALE, 0)],
+            vec![vec![[0.0, 0.0, h, h]], vec![[2.0, 2.0, 2.0, 0.0]]],
+        );
+        let skin = Binding::new(&skeleton, &animation).skin(&skeleton, &animation, 0.0);
+        assert!(close(math::transform_point(&skin[0], [1.0, 0.0, 0.0]), [0.0, 1.0, 0.0]));
+        assert!(close(math::transform_point(&skin[2], [0.0; 3]), [0.0, -1.0, 0.0]));
+        assert!(close(math::transform_point(&skin[1], [1.0, 0.0, 0.0]), [0.0, 1.0, 0.0]));
+    }
+
+    #[test]
+    fn frames_in_between_are_interpolated() {
+        let skeleton = chain();
+        let animation = Animation::from_frames(
+            2,
+            1.0,
+            vec![track(11, TRACK_BONE_TRANSLATION, 0)],
+            vec![vec![[1.0, 0.0, 0.0, 0.0], [1.0, 4.0, 0.0, 0.0]]],
+        );
+        let binding = Binding::new(&skeleton, &animation);
+        let skin = binding.skin(&skeleton, &animation, 0.5);
+        assert!(close(math::transform_point(&skin[1], [0.0; 3]), [0.0, 2.0, 0.0]));
+    }
+
+    #[test]
+    fn tracks_find_their_bone_by_tag_or_by_name_hash_and_other_tracks_are_ignored() {
+        let skeleton = chain();
+        let by_hash = BoneTrack {
+            bone: 0,
+            bone_hash: rage_core::hash::joaat("tip"),
+            format: 0,
+            track: TRACK_BONE_TRANSLATION,
+            kind_hash: 0,
+        };
+        let unknown_bone = track(99, TRACK_BONE_TRANSLATION, 0);
+        let mover = track(10, 5, 0);
+        let animation = Animation::from_frames(
+            1,
+            0.0,
+            vec![by_hash, unknown_bone, mover, track(10, TRACK_BONE_SCALE, 0)],
+            vec![vec![[0.0; 4]]; 4],
+        );
+        let binding = Binding::new(&skeleton, &animation);
+        assert_eq!(binding.tracks, [[None, None, Some(3)], [None; 3], [Some(0), None, None]]);
+        assert_eq!(binding.animated_bones(), 2);
+    }
+
+    #[test]
+    fn expressions_move_bones_after_the_tracks() {
+        use rage_formats::expression::{Expression, Op, Stream, Track};
+        let skeleton = chain();
+        let animation = Animation::empty();
+        let ops =
+            vec![Op::Push([0.0, 3.0, 0.0, 0.0]), Op::Track { kind: 0x26, track: 0, component: 0, defaults: false }];
+        let expression = Expression {
+            name: "e".into(),
+            tracks: vec![Track { bone: 12, track: 0, format: 0 }],
+            streams: vec![Stream { name: 0, ops }],
+            variables: 0,
+        };
+        let binding = Binding::new(&skeleton, &animation).with_expressions(&skeleton, &animation, &[expression]);
+        let skin = binding.skin(&skeleton, &animation, 0.0);
+        assert!(close(math::transform_point(&skin[2], [0.0; 3]), [-1.0, 3.0, 0.0]));
+        assert!(close(math::transform_point(&skin[1], [0.0; 3]), [0.0; 3]));
+    }
+
+    #[test]
+    fn helpers_with_the_same_rest_as_their_sibling_follow_it_without_an_offset() {
+        let mut skeleton = Skeleton {
+            bones: vec![
+                bone("Char_Pelvis", 0, -1, [0.0; 3]),
+                bone("Char_L_Forearm", 1, 0, [0.3, 0.0, 0.0]),
+                bone("Char_L_ForeTwist", 2, 0, [0.3, 0.0, 0.0]),
+            ],
+        };
+        let mut tracks = vec![[None; 3], [None, Some(0), None], [None; 3]];
+        let offsets = follow_twist_bones(&skeleton, &mut tracks);
+        assert_eq!(tracks[2][1], Some(0));
+        assert_eq!(offsets, [None, None, None]);
+        // Far from every sibling, a helper keeps still.
+        skeleton.bones[2].translation = [0.9, 0.0, 0.0];
+        let mut tracks = vec![[None; 3], [None, Some(0), None], [None; 3]];
+        follow_twist_bones(&skeleton, &mut tracks);
+        assert_eq!(tracks[2][1], None);
+    }
+
+    #[test]
+    fn only_gta4_skeletons_have_their_helpers_followed() {
+        let skeleton = Skeleton {
+            bones: vec![bone("root", 0, -1, [0.0; 3]), bone("arm", 1, 0, [0.0; 3]), bone("arm_twist", 2, 0, [0.0; 3])],
+        };
+        let mut tracks = vec![[None; 3], [None, Some(0), None], [None; 3]];
+        assert_eq!(follow_twist_bones(&skeleton, &mut tracks), [None, None, None]);
+        assert_eq!(tracks[2][1], None);
+    }
+
+    #[test]
+    fn a_helper_with_a_track_of_its_own_keeps_it() {
+        let skeleton = Skeleton {
+            bones: vec![
+                bone("Char_Pelvis", 0, -1, [0.0; 3]),
+                bone("Char_L_Forearm", 1, 0, [0.3, 0.0, 0.0]),
+                bone("Char_L_ForeTwist", 2, 0, [0.3, 0.0, 0.0]),
+            ],
+        };
+        let mut tracks = vec![[None; 3], [None, Some(0), None], [None, Some(1), None]];
+        follow_twist_bones(&skeleton, &mut tracks);
+        assert_eq!(tracks[2][1], Some(1));
+    }
+
+    #[test]
+    fn skinning_blends_the_matrices_by_weight() {
+        let mut up = math::IDENTITY;
+        up[13] = 4.0;
+        let mut right = math::IDENTITY;
+        right[12] = 2.0;
+        let skin = [up, right];
+        let p = [1.0, 1.0, 1.0];
+        assert_eq!(skin_point(&skin, [0, 1, 0, 0], [1.0, 0.0, 0.0, 0.0], p, false), [1.0, 5.0, 1.0]);
+        assert_eq!(skin_point(&skin, [0, 1, 0, 0], [0.5, 0.5, 0.0, 0.0], p, false), [2.0, 3.0, 1.0]);
+        assert_eq!(skin_point(&skin, [0, 1, 0, 0], [1.0, 3.0, 0.0, 0.0], p, false), [2.5, 2.0, 1.0]);
+    }
+
+    #[test]
+    fn skinning_a_direction_ignores_the_translation() {
+        let mut moved = math::IDENTITY;
+        moved[12] = 9.0;
+        assert_eq!(skin_point(&[moved], [0; 4], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0], true), [0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn a_vertex_without_weight_stays_and_bones_that_do_not_exist_are_skipped() {
+        let mut moved = math::IDENTITY;
+        moved[12] = 1.0;
+        let p = [0.0; 3];
+        assert_eq!(skin_point(&[moved], [0; 4], [0.0; 4], p, false), p);
+        assert_eq!(skin_point(&[moved], [0; 4], [-1.0, 0.0, 0.0, 0.0], p, false), p);
+        assert_eq!(
+            skin_point(&[moved], [5, 0, 0, 0], [1.0, 0.0, 0.0, 0.0], p, false),
+            [0.0; 3],
+            "no bone 5: nothing is added"
+        );
+        assert_eq!(skin_point(&[moved], [5, 0, 0, 0], [0.5, 0.5, 0.0, 0.0], p, false), [0.5, 0.0, 0.0]);
+    }
 }

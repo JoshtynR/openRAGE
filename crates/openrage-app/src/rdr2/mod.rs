@@ -310,3 +310,6 @@ mod tests {
         assert_eq!(back.name_of(hash), Some("nbx_ground_paving14_ab"));
     }
 }
+
+#[cfg(test)]
+mod more_tests;
