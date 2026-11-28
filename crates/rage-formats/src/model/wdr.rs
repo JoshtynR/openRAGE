@@ -491,3 +491,6 @@ mod tests {
         assert_eq!(d.triangle_count(), 1);
     }
 }
+
+#[cfg(test)]
+mod more_tests;

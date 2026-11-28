@@ -85,3 +85,164 @@ fn strided_layout() {
     assert_eq!(chunk_size(true, true, 5), 0x80000);
     assert_eq!(chunk_size(false, false, 5), 0x1000);
 }
+
+fn random_key(seed: u64) -> Key {
+    Key::from_bytes(&XorShift(seed).fill(KEY_LEN)).unwrap()
+}
+
+#[test]
+fn a_context_of_the_wrong_length_is_rejected() {
+    assert!(Context::from_bytes(&[]).is_none());
+    assert!(Context::from_bytes(&vec![0u8; CONTEXT_LEN - 1]).is_none());
+    assert!(Context::from_bytes(&vec![0u8; CONTEXT_LEN + 1]).is_none());
+}
+
+#[test]
+fn a_context_of_zeros_is_accepted() {
+    assert!(Context::from_bytes(&vec![0u8; CONTEXT_LEN]).is_some());
+}
+
+#[test]
+fn a_key_of_the_wrong_length_is_rejected() {
+    assert!(Key::from_bytes(&[0u8; KEY_LEN - 1]).is_none());
+    assert!(Key::from_bytes(&[0u8; KEY_LEN + 1]).is_none());
+    assert!(Key::from_bytes(&[]).is_none());
+}
+
+#[test]
+fn a_key_skips_the_first_stored_pair() {
+    let mut bytes = vec![0u8; KEY_LEN];
+    bytes[..16].fill(0xFF);
+    bytes[16..24].copy_from_slice(&1u64.to_le_bytes());
+    bytes[24..32].copy_from_slice(&2u64.to_le_bytes());
+    bytes[KEY_LEN - 16..KEY_LEN - 8].copy_from_slice(&3u64.to_le_bytes());
+    bytes[KEY_LEN - 8..].copy_from_slice(&4u64.to_le_bytes());
+    let key = Key::from_bytes(&bytes).unwrap();
+    assert_eq!(key.rounds[0], [1, 2]);
+    assert_eq!(key.rounds[16], [3, 4]);
+    assert_eq!(key, Key::from_bytes(&bytes).unwrap());
+}
+
+#[test]
+fn a_cbc_block_is_the_block_cipher_output_xored_with_the_iv() {
+    let ctx = random_context();
+    let key = random_key(11);
+    let iv = [0x5Au8; 16];
+    let cipher: [u8; 16] = XorShift(12).fill(16).try_into().unwrap();
+    let mut plain_block = cipher;
+    decrypt_block(&ctx, &key, &mut plain_block);
+    let mut data = cipher;
+    Cbc::new(&ctx, &key, iv).decrypt(&mut data);
+    let expected: Vec<u8> = plain_block.iter().zip(iv).map(|(a, b)| a ^ b).collect();
+    assert_eq!(data.to_vec(), expected);
+}
+
+#[test]
+fn the_cbc_chain_uses_the_previous_ciphertext_block() {
+    let ctx = random_context();
+    let key = random_key(21);
+    let cipher = XorShift(22).fill(32);
+    let mut data = cipher.clone();
+    Cbc::new(&ctx, &key, [0; 16]).decrypt(&mut data);
+    let mut second: [u8; 16] = cipher[16..].try_into().unwrap();
+    decrypt_block(&ctx, &key, &mut second);
+    let expected: Vec<u8> = second.iter().zip(&cipher[..16]).map(|(a, b)| a ^ b).collect();
+    assert_eq!(data[16..], expected[..]);
+}
+
+#[test]
+fn a_cbc_tail_shorter_than_a_block_stays_as_it_is() {
+    let ctx = random_context();
+    let key = random_key(31);
+    let mut data = XorShift(32).fill(21);
+    let tail = data[16..].to_vec();
+    Cbc::new(&ctx, &key, [1; 16]).decrypt(&mut data);
+    assert_eq!(data[16..], tail[..]);
+    let mut short = [9u8; 15];
+    Cbc::new(&ctx, &key, [1; 16]).decrypt(&mut short);
+    assert_eq!(short, [9u8; 15]);
+}
+
+#[test]
+fn decrypting_a_file_touches_only_the_strided_ranges() {
+    let ctx = random_context();
+    let key = random_key(41);
+    let original = XorShift(42).fill(0x2000);
+    let mut data = original.clone();
+    decrypt_file(&ctx, &key, [3; 16], 0, 0x1000, 0, &mut data);
+    assert_eq!(data[..0x1C00], original[..0x1C00]);
+    assert_ne!(data[0x1C00..], original[0x1C00..]);
+
+    let mut expected = original[0x1C00..].to_vec();
+    Cbc::new(&ctx, &key, [3; 16]).decrypt(&mut expected);
+    assert_eq!(data[0x1C00..], expected[..]);
+}
+
+#[test]
+fn one_chain_runs_through_all_ranges_of_a_file() {
+    let ctx = random_context();
+    let key = random_key(51);
+    let original = XorShift(52).fill(0x25000);
+    let mut data = original.clone();
+    let config = 1 | 1 << 2;
+    decrypt_file(&ctx, &key, [4; 16], config, 0x1000, 0, &mut data);
+
+    let ranges = strided_ranges(config, original.len() as u64, 0x1000, 0);
+    let mut cbc = Cbc::new(&ctx, &key, [4; 16]);
+    let mut expected = original.clone();
+    for (s, e) in ranges {
+        cbc.decrypt(&mut expected[s as usize..e as usize]);
+    }
+    assert_eq!(data, expected);
+    assert_eq!(data[0x1000..0x10000], original[0x1000..0x10000]);
+}
+
+#[test]
+fn a_file_smaller_than_the_tail_has_no_encrypted_range_without_a_head() {
+    assert!(strided_ranges(0, 0x400, 0x1000, 0).is_empty());
+    assert!(strided_ranges(0, 0, 0x1000, 0).is_empty());
+    assert_eq!(strided_ranges(0, 0x401, 0x1000, 0), vec![(1, 0x401)]);
+}
+
+#[test]
+fn head_sizes_follow_the_low_config_bits() {
+    let big = 0x100_0000;
+    assert_eq!(strided_ranges(1, big, 0x1000, 0)[0], (0, 0x1000));
+    assert_eq!(strided_ranges(2, big, 0x1000, 0)[0], (0, 0x4000));
+    assert_eq!(strided_ranges(3, big, 0x1000, 0)[0], (0, 0x10000));
+}
+
+#[test]
+fn block_length_and_stride_follow_the_upper_config_bits() {
+    // length_config 2 -> 0x1000-byte blocks, stride_config 1 -> every 0x20000 bytes.
+    let ranges = strided_ranges(2 << 2 | 1 << 5, 0x45000, 0x1000, 0);
+    assert_eq!(ranges, vec![(0, 0x1000), (0x20000, 0x21000), (0x40000, 0x41000), (0x44C00, 0x45000)]);
+}
+
+#[test]
+fn chunk_sizes_depend_on_resource_and_compression() {
+    assert_eq!(chunk_size(true, true, 99), 0x80000);
+    assert_eq!(chunk_size(true, false, 99), 99);
+    assert_eq!(chunk_size(false, true, 99), 0x2000);
+    assert_eq!(chunk_size(false, false, 99), 0x1000);
+}
+
+#[test]
+fn splat_spreads_the_bytes_in_reverse_order() {
+    let s = splat(&[1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(s[0], 0x0808_0808_0808_0808);
+    assert_eq!(s[7], 0x0101_0101_0101_0101);
+}
+
+#[test]
+fn parity_is_gathered_into_the_low_byte() {
+    let low = |v: u64| parity_byte(v) & 0xFF;
+    assert_eq!(low(0), 0);
+    assert_eq!(low(0x0000_0000_0000_0001), 1);
+    assert_eq!(low(0x0000_0000_0000_0003), 0);
+    assert_eq!(low(0x0100_0000_0000_0000), 0x80);
+    for k in 0..8 {
+        assert_eq!(low(1u64 << (8 * k)), 1 << k, "byte {k}");
+    }
+    assert_eq!(low(u64::MAX), 0);
+}

@@ -488,3 +488,6 @@ mod tests {
         assert!(parse(&Resource { version: 0, system: vec![0; 0x100], graphics: Vec::new() }).is_err());
     }
 }
+
+#[cfg(test)]
+mod more_tests;

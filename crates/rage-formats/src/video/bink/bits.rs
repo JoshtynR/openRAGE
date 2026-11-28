@@ -94,4 +94,77 @@ mod tests {
         assert_eq!(b.unary(true, 4), 4);
         assert_eq!(b.unary(true, 4), 2);
     }
+
+    #[test]
+    fn bits_come_least_significant_first_and_bit_reads_one() {
+        let mut b = Bits::new(&[0b0000_0101]);
+        assert!(b.bit());
+        assert!(!b.bit());
+        assert!(b.bit());
+        assert_eq!(b.left(), 5);
+        assert!(!b.bit());
+        let mut empty = Bits::new(&[]);
+        assert!(!empty.bit());
+        assert!(empty.overread());
+    }
+
+    #[test]
+    fn up_to_32_bits_read_across_bytes() {
+        let mut b = Bits::new(&[0x78, 0x56, 0x34, 0x12, 0xFF]);
+        assert_eq!(b.read(32), 0x1234_5678);
+        assert_eq!(b.read(8), 0xFF);
+        assert_eq!(b.left(), 0);
+        assert!(!b.overread());
+    }
+
+    #[test]
+    fn a_read_straddling_the_end_pads_with_zeros() {
+        let mut b = Bits::new(&[0xFF, 0xFF]);
+        assert_eq!(b.read(4), 0xF);
+        assert_eq!(b.read(16), 0x0FFF);
+        assert!(b.overread());
+    }
+
+    #[test]
+    fn align_skips_to_the_next_multiple() {
+        let mut b = Bits::new(&[0; 8]);
+        b.read(3);
+        b.align(32);
+        assert_eq!(b.left(), 32);
+        b.align(32);
+        assert_eq!(b.left(), 32);
+        b.read(1);
+        b.align(8);
+        assert_eq!(b.left(), 24);
+    }
+
+    #[test]
+    fn a_truncated_reader_keeps_its_position_and_loses_the_rest() {
+        let mut b = Bits::new(&[0xFF; 8]);
+        b.read(10);
+        let t = b.truncated(2);
+        assert_eq!(t.left(), 6);
+        assert_eq!(b.truncated(100).left(), 54);
+        let mut short = b.truncated(1);
+        assert!(short.read(1) == 0 && short.overread());
+    }
+
+    #[test]
+    fn a_vlc_symbol_advances_by_its_code_length() {
+        use super::super::tables2::MV_VLC;
+        let mut b = Bits::new(&[0b0000_0110, 0b0000_0001]);
+        assert_eq!(b.vlc(&MV_VLC), Some(1));
+        assert_eq!(b.left(), 13);
+        let mut one = Bits::new(&[1]);
+        assert_eq!(one.vlc(&MV_VLC), Some(0));
+        assert_eq!(one.left(), 7);
+    }
+
+    #[test]
+    fn a_vlc_code_that_is_not_in_the_table_gives_none_and_does_not_advance() {
+        let empty: Vlc = [(7, 0); 512];
+        let mut b = Bits::new(&[0xFF, 0xFF]);
+        assert_eq!(b.vlc(&empty), None);
+        assert_eq!(b.left(), 16);
+    }
 }

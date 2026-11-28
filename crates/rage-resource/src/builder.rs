@@ -309,6 +309,97 @@ mod tests {
     }
 
     #[test]
+    fn a_resource_with_one_small_block_has_one_system_page() {
+        let mut b = Builder::new();
+        let root = b.add(Segment::System, vec![0xAB; 20]);
+        b.data_mut(root)[0] = 0xCD;
+        let file = b.build(0x10).unwrap();
+        assert_eq!(&file[..4], b"RSC7");
+        assert_eq!(u32::from_le_bytes(file[4..8].try_into().unwrap()), 0x10);
+        let sys_flags = u32::from_le_bytes(file[8..12].try_into().unwrap());
+        let gfx_flags = u32::from_le_bytes(file[12..16].try_into().unwrap());
+        assert_eq!(sys_flags & 0x0FFF_FFFF, 1 << 17);
+        assert_eq!(sys_flags >> 28, 1, "high nibble of the version");
+        assert_eq!(gfx_flags, 0);
+        let res = Resource::from_rsc7(&file).unwrap();
+        assert_eq!(res.system.len(), 0x2000);
+        assert!(res.graphics.is_empty());
+        assert_eq!(res.bytes(Resource::ROOT, 2).unwrap(), &[0xCD, 0xAB]);
+    }
+
+    #[test]
+    fn the_low_version_nibble_goes_into_the_graphics_flags() {
+        let mut b = Builder::new();
+        b.add(Segment::System, vec![1; 4]);
+        b.add(Segment::Graphics, vec![2; 4]);
+        let file = b.build(0x2C).unwrap();
+        let gfx_flags = u32::from_le_bytes(file[12..16].try_into().unwrap());
+        assert_eq!(gfx_flags >> 28, 0xC);
+        assert_eq!(u32::from_le_bytes(file[8..12].try_into().unwrap()) >> 28, 2);
+    }
+
+    #[test]
+    fn a_builder_with_no_blocks_makes_an_empty_resource() {
+        let file = Builder::new().build(1).unwrap();
+        let res = Resource::from_rsc7(&file).unwrap();
+        assert!(res.system.is_empty() && res.graphics.is_empty());
+    }
+
+    #[test]
+    fn a_block_too_large_for_any_page_is_an_error() {
+        let err = layout(&[(BlockId(0), 0x2000 * 0x8000 * 16 + 1)], MAX_PAGES).err().unwrap();
+        assert_eq!(err.to_string(), "block too large for a resource page");
+    }
+
+    #[test]
+    fn blocks_are_sixteen_byte_aligned_and_pointers_add_their_offset() {
+        let mut b = Builder::new();
+        let root = b.add(Segment::System, vec![0; 16]);
+        let a = b.add(Segment::System, vec![1; 5]);
+        let c = b.add(Segment::System, vec![2; 5]);
+        b.pointer(root, 0, a, 0);
+        b.pointer(root, 8, c, 3);
+        let res = Resource::from_rsc7(&b.build(0).unwrap()).unwrap();
+        let pa = res.u64(Resource::ROOT).unwrap();
+        let pc = res.u64(Resource::ROOT + 8).unwrap();
+        assert_eq!((pa - 0x5000_0000) % 16, 0);
+        assert_eq!((pc - 3 - 0x5000_0000) % 16, 0);
+        assert_eq!(res.u8(pa).unwrap(), 1);
+        assert_eq!(res.u8(pc - 3).unwrap(), 2);
+        assert_ne!(pa, pc - 3);
+    }
+
+    #[test]
+    fn the_root_block_stays_at_the_start_of_the_system_segment() {
+        let mut b = Builder::new();
+        let root = b.add(Segment::System, vec![9; 16]);
+        let big = b.add(Segment::System, vec![8; 0x3000]);
+        b.pointer(root, 0, big, 0);
+        let res = Resource::from_rsc7(&b.build(0).unwrap()).unwrap();
+        assert_eq!(res.u8(Resource::ROOT + 8).unwrap(), 9);
+        assert_eq!(res.bytes(res.u64(Resource::ROOT).unwrap(), 2).unwrap(), &[8, 8]);
+    }
+
+    #[test]
+    fn repack_keeps_the_segments_and_writes_the_given_flags() {
+        let mut b = Builder::new();
+        let root = b.add(Segment::System, vec![5; 40]);
+        b.add(Segment::Graphics, vec![6; 40]);
+        b.pointer(root, 0, root, 8);
+        let file = b.build(0x12).unwrap();
+        let mut res = Resource::from_rsc7(&file).unwrap();
+        res.bytes_mut(Resource::ROOT + 20, 1).unwrap()[0] = 0x77;
+        let sys_flags = u32::from_le_bytes(file[8..12].try_into().unwrap());
+        let gfx_flags = u32::from_le_bytes(file[12..16].try_into().unwrap());
+        let again = repack(&res, sys_flags, gfx_flags).unwrap();
+        assert_eq!(&again[..16], &file[..16]);
+        let back = Resource::from_rsc7(&again).unwrap();
+        assert_eq!(back.system, res.system);
+        assert_eq!(back.graphics, res.graphics);
+        assert_eq!(back.u8(Resource::ROOT + 20).unwrap(), 0x77);
+    }
+
+    #[test]
     fn many_blocks_fit_pages() {
         let mut b = Builder::new();
         let root = b.add(Segment::System, vec![1u8; 64]);

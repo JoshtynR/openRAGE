@@ -122,3 +122,31 @@ mod tests {
         assert_eq!(data, original);
     }
 }
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+
+    #[test]
+    fn the_debug_output_does_not_show_the_key() {
+        assert_eq!(format!("{:?}", Gta4Key([9; 32])), "Gta4Key(..)");
+    }
+
+    #[test]
+    fn the_wrong_key_does_not_decrypt() {
+        let original = [4u8; 16];
+        let mut data = original;
+        Gta4Key([1; 32]).encrypt(&mut data);
+        Gta4Key([2; 32]).decrypt(&mut data);
+        assert_ne!(data, original);
+    }
+
+    #[test]
+    fn sixteen_rounds_differ_from_a_single_aes_round() {
+        let mut gta4 = [4u8; 16];
+        let mut single = [4u8; 16];
+        Gta4Key([1; 32]).encrypt(&mut gta4);
+        crate::encrypt_aes(&mut single, &[1; 32]);
+        assert_ne!(gta4, single);
+    }
+}

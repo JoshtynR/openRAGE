@@ -464,3 +464,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod edit_tests;

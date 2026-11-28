@@ -42,6 +42,71 @@ mod tests {
     }
 
     #[test]
+    fn utf16_with_a_bom_is_decoded() {
+        let mut data = vec![0xFF, 0xFE];
+        data.extend("h\u{e9}llo".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(decode_text(&data, 100).as_deref(), Some("h\u{e9}llo"));
+    }
+
+    #[test]
+    fn utf16_is_cut_at_the_byte_limit() {
+        let mut data = vec![0xFF, 0xFE];
+        data.extend("abcdef".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(decode_text(&data, 6).as_deref(), Some("abc"));
+        assert_eq!(decode_text(&[0xFF, 0xFE], 6).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn text_is_cut_at_the_byte_limit() {
+        assert_eq!(decode_text(b"abcdefgh", 3).as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn empty_input_and_nul_bytes_are_not_text() {
+        assert_eq!(decode_text(b"", 10), None);
+        assert_eq!(decode_text(b"\xEF\xBB\xBF", 10), None);
+        assert_eq!(decode_text(b"abc\0def", 10), None);
+    }
+
+    #[test]
+    fn many_control_characters_are_not_text() {
+        let mut data = vec![b'a'; 90];
+        data.extend([0x01u8; 10]);
+        assert_eq!(decode_text(&data, 1000), None);
+        let mut few = vec![b'a'; 200];
+        few.push(0x01);
+        assert!(decode_text(&few, 1000).is_some());
+    }
+
+    #[test]
+    fn tabs_and_line_breaks_are_not_control_characters() {
+        let data = b"\t\r\n\t\r\n";
+        assert_eq!(decode_text(data, 100).as_deref(), Some("\t\r\n\t\r\n"));
+    }
+
+    #[test]
+    fn invalid_utf8_in_bulk_is_not_text() {
+        assert_eq!(decode_text(&[0xFFu8; 100], 1000), None);
+    }
+
+    #[test]
+    fn a_little_invalid_utf8_is_replaced() {
+        let mut data = vec![b'a'; 200];
+        data[10] = 0xFF;
+        let text = decode_text(&data, 1000).unwrap();
+        assert_eq!(text.chars().filter(|&c| c == '\u{FFFD}').count(), 1);
+    }
+
+    #[test]
+    fn identifiers_must_be_three_to_sixty_four_characters() {
+        let long = "x".repeat(65);
+        let ok = "y".repeat(64);
+        let text = format!("ab {long} {ok} _a1 9abc");
+        let ids: Vec<&str> = identifiers(&text).collect();
+        assert_eq!(ids, [ok.as_str(), "_a1"]);
+    }
+
+    #[test]
     fn extracts_identifiers() {
         let ids: Vec<&str> = identifiers("<Item>WEAPON_PISTOL</Item> 0x12 ab 3d_x prop_bench_01").collect();
         assert_eq!(ids, ["Item", "WEAPON_PISTOL", "Item", "prop_bench_01"]);

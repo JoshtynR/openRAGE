@@ -2075,3 +2075,6 @@ pub(crate) mod tests {
         assert!(replace_meshes(&legacy, &[quad(0, 0.0)]).is_err());
     }
 }
+
+#[cfg(test)]
+mod more_tests;

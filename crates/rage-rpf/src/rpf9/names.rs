@@ -476,3 +476,6 @@ mod tests {
         assert!(candidates(long.as_bytes()).is_empty());
     }
 }
+
+#[cfg(test)]
+mod more_tests;

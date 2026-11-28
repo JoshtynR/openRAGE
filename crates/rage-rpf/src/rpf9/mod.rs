@@ -1360,3 +1360,6 @@ mod tests {
         assert_eq!(ext(b""), "bin");
     }
 }
+
+#[cfg(test)]
+mod more_tests;

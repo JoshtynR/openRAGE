@@ -109,3 +109,131 @@ pub fn parse(res: &Resource) -> Result<ParticleDictionary, ResourceError> {
     out.errors = errors;
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE: u64 = 0x5000_0000;
+
+    struct Mem(Vec<u8>);
+
+    impl Mem {
+        fn new() -> Self {
+            Mem(vec![0; 0x1000])
+        }
+        fn put(&mut self, at: usize, bytes: &[u8]) {
+            self.0[at..at + bytes.len()].copy_from_slice(bytes);
+        }
+        fn ptr(&mut self, at: usize, to: usize) {
+            self.put(at, &(BASE + to as u64).to_le_bytes());
+        }
+        /// A rule dictionary at `at` whose rules (at `rules`, 0x200 apart) keep their name at `name_at`.
+        fn rules(&mut self, at: usize, rules: usize, name_at: usize, names: &[Option<&str>]) {
+            self.ptr(at + 0x30, at + 0x80);
+            self.put(at + 0x38, &(names.len() as u16).to_le_bytes());
+            for (i, name) in names.iter().enumerate() {
+                let rule = rules + i * 0x200;
+                self.ptr(at + 0x80 + i * 8, rule);
+                if let Some(n) = name {
+                    let s = 0xF00 - i * 0x40 - at / 8;
+                    self.put(s, n.as_bytes());
+                    self.ptr(rule + name_at, s);
+                }
+            }
+        }
+        fn res(self) -> Resource {
+            Resource { version: 1, system: self.0, graphics: Vec::new() }
+        }
+    }
+
+    #[test]
+    fn an_empty_dictionary_has_no_parts() {
+        let d = parse(&Mem::new().res()).unwrap();
+        assert_eq!(d.name, "");
+        assert!(d.effects.is_empty() && d.emitters.is_empty() && d.particles.is_empty());
+        assert!(d.textures.is_none() && d.drawables.is_empty() && d.errors.is_empty());
+    }
+
+    #[test]
+    fn the_name_and_the_names_of_all_three_rule_kinds_are_read() {
+        let mut m = Mem::new();
+        m.put(0xFC0, b"core\0");
+        m.ptr(0x10, 0xFC0);
+        m.rules(0x100, 0x400, 0x20, &[Some("fx_a"), None, Some("fx_c")]);
+        m.rules(0x200, 0x400, 0x20, &[Some("emit")]);
+        m.rules(0x300, 0x400, 0x120, &[Some("rule")]);
+        m.ptr(0x48, 0x100);
+        m.ptr(0x50, 0x200);
+        m.ptr(0x38, 0x300);
+        let d = parse(&m.res()).unwrap();
+        assert_eq!(d.name, "core");
+        assert!(d.errors.is_empty(), "{:?}", d.errors);
+        assert_eq!(d.effects.len(), 3);
+        assert_eq!(d.effects[1], "");
+        assert_eq!(d.emitters.len(), 1);
+        assert_eq!(d.particles.len(), 1);
+    }
+
+    #[test]
+    fn a_name_pointing_outside_the_resource_is_an_error() {
+        let mut m = Mem::new();
+        m.ptr(0x10, 0x9000);
+        assert!(matches!(parse(&m.res()), Err(ResourceError::OutOfBounds { .. } | ResourceError::BadPointer(_))));
+    }
+
+    #[test]
+    fn a_broken_rule_dictionary_is_reported_and_the_others_still_read() {
+        let mut m = Mem::new();
+        m.rules(0x200, 0x400, 0x20, &[Some("emit")]);
+        m.ptr(0x48, 0x9000);
+        m.ptr(0x50, 0x200);
+        let d = parse(&m.res()).unwrap();
+        assert_eq!(d.errors.len(), 1);
+        assert!(d.errors[0].starts_with("effects: "), "{:?}", d.errors);
+        assert!(d.effects.is_empty());
+        assert_eq!(d.emitters.len(), 1);
+    }
+
+    #[test]
+    fn a_model_dictionary_that_cannot_be_read_is_reported() {
+        let mut m = Mem::new();
+        m.ptr(0x30, 0x500);
+        m.put(0x500 + 0x38, &1u16.to_le_bytes());
+        let d = parse(&m.res()).unwrap();
+        assert!(d.drawables.is_empty());
+        assert_eq!(d.errors.len(), 1);
+        assert!(d.errors[0].starts_with("models: "), "{:?}", d.errors);
+    }
+
+    #[test]
+    fn a_model_dictionary_without_models_is_empty() {
+        let mut m = Mem::new();
+        m.ptr(0x30, 0x500);
+        let d = parse(&m.res()).unwrap();
+        assert!(d.drawables.is_empty() && d.errors.is_empty());
+    }
+
+    #[test]
+    fn a_texture_dictionary_without_textures_is_left_out() {
+        let mut m = Mem::new();
+        m.ptr(0x20, 0x600);
+        let d = parse(&m.res()).unwrap();
+        assert!(d.textures.is_none() && d.errors.is_empty());
+    }
+
+    #[test]
+    fn a_texture_dictionary_that_cannot_be_read_is_reported() {
+        let mut m = Mem::new();
+        m.ptr(0x20, 0x9000);
+        let d = parse(&m.res()).unwrap();
+        assert!(d.textures.is_none());
+        assert!(d.errors.iter().any(|e| e.starts_with("textures: ")), "{:?}", d.errors);
+    }
+
+    #[test]
+    fn a_resource_too_small_for_its_root_is_an_error() {
+        let res = Resource { version: 1, system: vec![0; 0x20], graphics: vec![] };
+        assert!(matches!(parse(&res), Err(ResourceError::OutOfBounds { .. })));
+    }
+}

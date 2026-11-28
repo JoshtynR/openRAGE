@@ -158,3 +158,147 @@ pub(crate) fn restrict_permissions(path: &Path) {
     #[cfg(not(unix))]
     let _ = path;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tables_blob() -> Vec<u8> {
+        (0..NG_TABLES_LEN as u32 / 4).flat_map(|i| i.to_le_bytes()).collect()
+    }
+
+    fn keys_blob() -> Vec<u8> {
+        (0..NG_KEYS_LEN as u32 / 4).flat_map(|i| (i + 7).to_le_bytes()).collect()
+    }
+
+    fn lut() -> [u8; 256] {
+        std::array::from_fn(|i| i as u8)
+    }
+
+    fn keys() -> GtaVKeys {
+        GtaVKeys::from_parts([4; 32], lut(), &keys_blob(), &tables_blob()).unwrap()
+    }
+
+    #[test]
+    fn from_parts_splits_keys_and_places_table_words() {
+        let k = keys();
+        assert_eq!(k.aes_key, [4; 32]);
+        assert_eq!(k.ng_keys.len(), NG_KEY_COUNT);
+        assert_eq!(k.ng_keys[0][0], 7);
+        assert_eq!(k.ng_keys[1][0], 68 + 7);
+        assert_eq!(k.ng_keys[100][67], 101 * 68 - 1 + 7);
+        assert_eq!(k.ng_tables[0][0][0], 0);
+        assert_eq!(k.ng_tables[0][0][255], 255);
+        assert_eq!(k.ng_tables[0][1][0], 256);
+        assert_eq!(k.ng_tables[1][0][0], 4096);
+        assert_eq!(k.ng_tables[16][15][255], 17 * 4096 - 1);
+        assert!(k.awc_key.is_none());
+    }
+
+    #[test]
+    fn from_parts_rejects_blobs_of_the_wrong_size() {
+        assert!(GtaVKeys::from_parts([0; 32], lut(), &keys_blob()[1..], &tables_blob()).is_none());
+        assert!(GtaVKeys::from_parts([0; 32], lut(), &keys_blob(), &tables_blob()[4..]).is_none());
+        assert!(GtaVKeys::from_parts([0; 32], lut(), &[], &[]).is_none());
+    }
+
+    #[test]
+    fn from_scan_needs_every_part() {
+        let mut scan = ExeScan { ng_keys: vec![None; 101], ng_tables: vec![None; 272], ..Default::default() };
+        assert!(GtaVKeys::from_scan(&scan).is_none());
+        scan.aes_key = Some([1; 32]);
+        assert!(GtaVKeys::from_scan(&scan).is_none());
+        scan.hash_lut = Some(lut());
+        assert!(GtaVKeys::from_scan(&scan).is_none(), "no NG material yet");
+    }
+
+    #[test]
+    fn from_scan_assembles_a_complete_scan() {
+        let kb = keys_blob();
+        let tb = tables_blob();
+        let scan = ExeScan {
+            aes_key: Some([1; 32]),
+            hash_lut: Some(lut()),
+            ng_keys: kb.chunks(272).map(|c| Some(c.to_vec())).collect(),
+            ng_tables: tb.chunks(1024).map(|c| Some(c.to_vec())).collect(),
+        };
+        let k = GtaVKeys::from_scan(&scan).unwrap();
+        assert_eq!(k.aes_key, [1; 32]);
+        assert_eq!(k.ng_keys[2][0], 2 * 68 + 7);
+        assert_eq!(k.ng_tables[2][3][4], 2 * 4096 + 3 * 256 + 4);
+    }
+
+    #[test]
+    fn from_magic_takes_the_awc_key_too() {
+        let magic = MagicContents { ng_keys: keys_blob(), ng_tables: tables_blob(), hash_lut: lut(), awc_key: [6; 16] };
+        let k = GtaVKeys::from_magic([2; 32], &magic).unwrap();
+        assert_eq!(k.awc_key, Some([6; 16]));
+        let bad = MagicContents { ng_keys: vec![0; 3], ng_tables: tables_blob(), hash_lut: lut(), awc_key: [0; 16] };
+        assert!(GtaVKeys::from_magic([2; 32], &bad).is_none());
+    }
+
+    #[test]
+    fn decrypt_awc_needs_the_awc_key() {
+        let mut k = keys();
+        let mut data = [1u8; 16];
+        assert!(!k.decrypt_awc(&mut data));
+        assert_eq!(data, [1u8; 16]);
+        k.awc_key = Some([3; 16]);
+        assert!(k.decrypt_awc(&mut data));
+        assert_ne!(data, [1u8; 16]);
+    }
+
+    #[test]
+    fn the_name_hash_of_an_empty_name_is_zero() {
+        assert_eq!(keys().name_hash(""), 0);
+    }
+
+    #[test]
+    fn the_name_hash_follows_the_lut_formula() {
+        // With an identity table: one byte 'a' (97): t = 1025 * 97, r = (t >> 6) ^ t, then the final mix.
+        let t = 1025u32 * 97;
+        let r = (t >> 6) ^ t;
+        let r9 = r.wrapping_mul(9);
+        let expected = 32769u32.wrapping_mul((r9 >> 11) ^ r9);
+        assert_eq!(keys().name_hash("a"), expected);
+        assert_ne!(keys().name_hash("a"), keys().name_hash("b"));
+    }
+
+    #[test]
+    fn the_ng_key_is_chosen_by_hash_and_length() {
+        let k = keys();
+        let idx = k.name_hash("x.rpf").wrapping_add(1000).wrapping_add(61) % 101;
+        assert!(std::ptr::eq(k.ng_key_for("x.rpf", 1000), &k.ng_keys[idx as usize]));
+        let other = k.name_hash("x.rpf").wrapping_add(1001).wrapping_add(61) % 101;
+        assert!(std::ptr::eq(k.ng_key_for("x.rpf", 1001), &k.ng_keys[other as usize]));
+    }
+
+    #[test]
+    fn decrypt_ng_uses_the_selected_key() {
+        let k = keys();
+        let mut a = [0u8; 16];
+        k.decrypt_ng(&mut a, "x.rpf", 16);
+        let mut b = [0u8; 16];
+        decrypt_ng(&mut b, k.ng_key_for("x.rpf", 16), &k.ng_tables);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn decrypt_aes_uses_the_aes_key() {
+        let k = keys();
+        let mut a = [5u8; 16];
+        let mut b = [5u8; 16];
+        k.decrypt_aes(&mut a);
+        aes_ecb::decrypt_aes(&mut b, &[4; 32]);
+        assert_eq!(a, b);
+        assert_ne!(a, [5u8; 16]);
+    }
+
+    #[test]
+    fn the_cache_error_messages_name_the_file() {
+        let e = KeyCacheError::Corrupt(PathBuf::from("k.bin"));
+        assert!(e.to_string().contains("k.bin"));
+        let e = KeyCacheError::Io { path: PathBuf::from("k.bin"), source: std::io::Error::other("boom") };
+        assert!(e.to_string().contains("k.bin") && e.to_string().contains("boom"));
+    }
+}

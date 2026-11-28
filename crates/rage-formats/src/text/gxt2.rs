@@ -198,4 +198,106 @@ mod tests {
         assert!(parse(b"nope").is_err());
         assert!(from_oxt("Version 2 30\n{\n\tno equals sign\n}").is_err());
     }
+
+    fn entries(list: &[(u32, &str)]) -> Vec<Entry> {
+        list.iter().map(|&(hash, text)| Entry { hash, text: text.to_owned() }).collect()
+    }
+
+    fn message(r: Result<Vec<Entry>, Gxt2Error>) -> String {
+        r.unwrap_err().to_string()
+    }
+
+    #[test]
+    fn is_gxt2_looks_at_the_magic_only() {
+        assert!(is_gxt2(b"2TXG"));
+        assert!(!is_gxt2(b"2TX"));
+        assert!(!is_gxt2(b"GXT2"));
+    }
+
+    #[test]
+    fn write_lays_out_header_table_and_strings() {
+        let data = write(&entries(&[(9, "b"), (3, "a")]));
+        let mut expected = Vec::new();
+        expected.extend(b"2TXG");
+        expected.extend(2u32.to_le_bytes());
+        expected.extend(3u32.to_le_bytes());
+        expected.extend(32u32.to_le_bytes());
+        expected.extend(9u32.to_le_bytes());
+        expected.extend(34u32.to_le_bytes());
+        expected.extend(b"2TXG");
+        expected.extend(36u32.to_le_bytes());
+        expected.extend(b"a\0b\0");
+        assert_eq!(data, expected);
+    }
+
+    #[test]
+    fn an_empty_table_round_trips() {
+        let data = write(&[]);
+        assert_eq!(data.len(), 16);
+        assert!(parse(&data).unwrap().is_empty());
+    }
+
+    #[test]
+    fn parse_rejects_missing_magic_and_a_missing_count() {
+        assert_eq!(message(parse(b"abcd")), "invalid text table: missing 2TXG header");
+        assert_eq!(message(parse(b"2TXG")), "invalid text table: offset 0x4 beyond the end");
+    }
+
+    #[test]
+    fn parse_rejects_a_count_that_does_not_fit() {
+        let mut data = write(&entries(&[(1, "a")]));
+        data[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(message(parse(&data)), format!("invalid text table: {} entries do not fit", u32::MAX));
+    }
+
+    #[test]
+    fn parse_rejects_offsets_past_the_end() {
+        let mut data = write(&entries(&[(1, "a")]));
+        data[12..16].copy_from_slice(&0x1000u32.to_le_bytes());
+        assert_eq!(message(parse(&data)), "invalid text table: string offset 0x1000 beyond the end");
+    }
+
+    #[test]
+    fn parse_rejects_an_unterminated_string() {
+        let data = write(&entries(&[(1, "abc")]));
+        assert_eq!(message(parse(&data[..data.len() - 1])), "invalid text table: unterminated string");
+    }
+
+    #[test]
+    fn invalid_utf8_is_replaced() {
+        let mut data = write(&entries(&[(1, "ab")]));
+        let at = data.len() - 3;
+        data[at] = 0xFF;
+        assert_eq!(parse(&data).unwrap()[0].text, "\u{fffd}b");
+    }
+
+    #[test]
+    fn from_oxt_accepts_both_separators_prefixes_and_a_bom() {
+        let text = "\u{feff}Version 2 30\n{\n\t0x10 = a = b\n\t0X20=c\n\tNAME = d\n\n}\n";
+        assert_eq!(from_oxt(text).unwrap(), entries(&[(0x10, "a = b"), (0x20, "c"), (joaat("NAME"), "d")]));
+    }
+
+    #[test]
+    fn from_oxt_reports_the_line_of_each_mistake() {
+        assert_eq!(message(from_oxt("{\n\tplain\n}")), "invalid text table: line 2: expected `label = text`");
+        assert_eq!(message(from_oxt("0xQQ = a")), "invalid text table: line 1: bad hash 0xQQ");
+        assert_eq!(message(from_oxt("{\n\t = a")), "invalid text table: line 2: empty label");
+    }
+
+    #[test]
+    fn to_oxt_prints_names_where_known_and_escapes_text() {
+        let list = entries(&[(1, "x\ny"), (2, "z")]);
+        let oxt = to_oxt(&list, |h| (h == 2).then(|| "TWO".to_owned()));
+        assert_eq!(oxt, "Version 2 30\n{\n\t0x00000001 = x\\ny\n\tTWO = z\n}\n");
+        assert_eq!(from_oxt(&oxt).unwrap(), entries(&[(1, "x\ny"), (joaat("TWO"), "z")]));
+    }
+
+    #[test]
+    fn unescape_keeps_unknown_and_trailing_backslashes() {
+        assert_eq!(unescape("a\\qb"), "a\\qb");
+        assert_eq!(unescape("end\\"), "end\\");
+        assert_eq!(unescape("\\\\n"), "\\n");
+        assert_eq!(escape("a\\nb"), "a\\\\nb");
+        assert_eq!(escape("\r\n"), "\\r\\n");
+    }
 }

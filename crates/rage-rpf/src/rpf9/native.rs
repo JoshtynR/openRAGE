@@ -666,3 +666,6 @@ mod tests {
         assert!(inflate(&data, false, data.len(), size - 1).is_err());
     }
 }
+
+#[cfg(test)]
+mod more_tests;

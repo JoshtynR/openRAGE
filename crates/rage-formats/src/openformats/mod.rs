@@ -547,4 +547,6 @@ pub(crate) fn shader_name(hash: u32) -> String {
 }
 
 #[cfg(test)]
+mod more_tests;
+#[cfg(test)]
 mod tests;

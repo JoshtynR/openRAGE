@@ -459,34 +459,4 @@ fn expand(v: u16, bits: u32) -> u8 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pitches() {
-        assert_eq!(Format::BC1_UNORM.pitch(256, 256), Some((512, 512 * 64)));
-        assert_eq!(Format::BC7_UNORM.pitch(2, 2), Some((16, 16)));
-        assert_eq!(Format::B8G8R8A8_UNORM.pitch(3, 2), Some((12, 24)));
-        assert_eq!(Format::from_d3d9(0x3154_5844), Some(Format::BC1_UNORM));
-    }
-
-    #[test]
-    fn decodes_uncompressed_and_bc1() {
-        let tex = |format, data: Vec<u8>| Texture {
-            name: "t".into(),
-            width: 4,
-            height: 4,
-            depth: 1,
-            levels: 1,
-            format,
-            dimension: Dimension::Texture2D,
-            usage: 0,
-            data,
-        };
-        let bgra: Vec<u8> = (0..16).flat_map(|_| [10u8, 20, 30, 40]).collect();
-        assert_eq!(&tex(Format::B8G8R8A8_UNORM, bgra).to_rgba().unwrap()[..4], &[30, 20, 10, 40]);
-        // BC1 block: both endpoints pure red (0xF800), all indices 0.
-        let bc1 = vec![0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0];
-        assert_eq!(&tex(Format::BC1_UNORM, bc1).to_rgba().unwrap()[..4], &[255, 0, 0, 255]);
-    }
-}
+mod tests;

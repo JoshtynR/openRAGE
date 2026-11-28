@@ -30,4 +30,22 @@ mod tests {
         assert_eq!(joaat("ADDER"), 0xB779_A091);
         assert_eq!(joaat(""), 0);
     }
+
+    #[test]
+    fn jenkins_does_not_fold_case() {
+        assert_eq!(jenkins_bytes(b"a"), 0xca2e_9442);
+        assert_eq!(jenkins_bytes(b"The quick brown fox jumps over the lazy dog"), 0x519e_91f5);
+        assert_ne!(jenkins_bytes(b"ADDER"), jenkins_bytes(b"adder"));
+    }
+
+    #[test]
+    fn joaat_hashes_the_lowercased_bytes() {
+        assert_eq!(joaat("ADDER"), jenkins_bytes(b"adder"));
+        assert_eq!(joaat("a"), 0xca2e_9442);
+    }
+
+    #[test]
+    fn joaat_only_folds_ascii() {
+        assert_eq!(joaat("\u{c4}"), jenkins_bytes("\u{c4}".as_bytes()));
+    }
 }

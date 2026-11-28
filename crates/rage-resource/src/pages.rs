@@ -174,6 +174,98 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_segment_has_no_pages() {
+        let p = Pages::from_flags(0);
+        assert!(p.is_empty());
+        assert_eq!(p.count(), 0);
+        assert_eq!(p.len(), 0);
+    }
+
+    #[test]
+    fn counts_come_from_the_flag_bit_fields() {
+        let p = Pages::from_flags(
+            1 | 1 << 4 | 3 << 5 | 9 << 7 | 33 << 11 | 100 << 17 | 1 << 24 | 1 << 25 | 1 << 26 | 1 << 27,
+        );
+        assert_eq!(p.shift, 1);
+        assert_eq!(p.counts, [1, 3, 9, 33, 100, 1, 1, 1, 1]);
+        assert_eq!(p.count(), 150);
+        assert!(!p.is_empty());
+    }
+
+    #[test]
+    fn the_version_bits_are_kept() {
+        let p = Pages::from_flags(0xA000_0000 | 1 << 27);
+        assert_eq!(p.version_bits, 0xA000_0000);
+        assert_eq!(p.flags(), 0xA000_0000 | 1 << 27);
+    }
+
+    #[test]
+    fn the_largest_new_page_follows_the_smallest_page_in_use() {
+        // Only a page of the biggest class (x256, base 0x200): another may be added only if the class has room.
+        let one_big = 1 << 4;
+        assert_eq!(largest_new_page(one_big, 0), 0x200 * 128);
+        // Smallest class in use is x1: nothing but x1 pages may follow, and it is full (max 1).
+        assert_eq!(largest_new_page(1 << 27, 0), 0);
+        // x16 pages in use (7 bits, max 127): room for another x16.
+        assert_eq!(largest_new_page(1 << 17, 0), 0x200 * 16);
+    }
+
+    #[test]
+    fn the_largest_new_page_of_an_empty_segment_is_the_biggest_class() {
+        assert_eq!(largest_new_page(0, 0), 0x200 * 256);
+        assert_eq!(largest_new_page(2, 0), (0x200 << 2) * 256);
+    }
+
+    #[test]
+    fn no_page_can_be_added_at_the_page_limit() {
+        assert_eq!(largest_new_page(1 << 4, MAX_PAGES - 1), 0);
+        assert_eq!(largest_new_page(1 << 4, MAX_PAGES - 2), 0x200 * 128);
+    }
+
+    #[test]
+    fn appending_nothing_changes_nothing() {
+        let a = append(1 << 4, 0, &[]).unwrap();
+        assert_eq!(a.flags, 1 << 4);
+        assert!(a.offsets.is_empty());
+        assert_eq!(a.len, 0x200 * 256);
+        assert_eq!(a.added, 0);
+    }
+
+    #[test]
+    fn small_blocks_share_one_new_page() {
+        let a = append(1 << 4, 0, &[(100, 16), (100, 16)]).unwrap();
+        assert_eq!(a.added, 1);
+        let start = 0x200 * 256;
+        assert!(a.offsets.iter().all(|&o| o >= start));
+        let mut sorted = a.offsets.clone();
+        sorted.sort();
+        assert!(sorted[1] - sorted[0] >= 100);
+        assert_eq!(sorted[1] % 16, 0);
+    }
+
+    #[test]
+    fn a_block_larger_than_every_allowed_page_is_an_error() {
+        let err = append(1 << 27, 0, &[(0x1000, 16)]).unwrap_err();
+        assert!(err.to_string().contains("no room for 4096 more bytes"), "{err}");
+    }
+
+    #[test]
+    fn appending_at_the_page_limit_is_an_error() {
+        let err = append(0, MAX_PAGES, &[(16, 16)]).unwrap_err();
+        assert!(err.to_string().contains("already has 128 pages"), "{err}");
+    }
+
+    #[test]
+    fn a_block_too_big_for_the_next_class_goes_into_the_smallest_class_that_holds_it() {
+        let a = append(1 << 4, 0, &[(0x200 * 100, 1)]).unwrap();
+        let p = Pages::from_flags(a.flags);
+        assert_eq!(p.counts[0], 1);
+        assert_eq!(p.counts[1], 1);
+        assert_eq!(a.offsets[0], 0x200 * 256);
+        assert_eq!(a.len, 0x200 * 256 + 0x200 * 128);
+    }
+
+    #[test]
     fn appends_smaller_pages_only() {
         // One page of base × 256 (base 0x2000): 2 MiB.
         let flags = 0x0000_0010 | 4;
