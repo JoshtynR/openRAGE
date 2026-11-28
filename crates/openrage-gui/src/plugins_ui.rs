@@ -262,3 +262,6 @@ pub(crate) fn save_plugin_outputs(title: &str, outputs: &[openrage_plugins::Outp
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

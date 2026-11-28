@@ -98,4 +98,58 @@ mod tests {
         assert_eq!(from_setting(Some("orange")).0, 1);
         assert_eq!(from_setting(None).0, 0);
     }
+
+    #[test]
+    fn the_text_size_is_kept_within_its_limits_and_reported_in_percent() {
+        set_text_scale(1.25);
+        assert_eq!(text_size_setting(), 125);
+        set_text_scale(0.1);
+        assert_eq!(text_size_setting(), 75);
+        set_text_scale(9.0);
+        assert_eq!(text_size_setting(), 160);
+        set_text_scale(1.0);
+    }
+
+    #[test]
+    fn settings_are_written_as_their_mode_names_or_hex() {
+        let c = Color::from_rgb_u8(0xab, 0xcd, 0xef);
+        assert_eq!(to_setting(0, c), "system");
+        assert_eq!(to_setting(1, c), "orange");
+        assert_eq!(to_setting(2, c), "#abcdef");
+        assert_eq!(to_setting(7, c), "orange");
+        assert_eq!(hex(c), "#abcdef");
+        assert_eq!(hex_string(c), "#abcdef");
+    }
+
+    #[test]
+    fn a_setting_that_is_not_a_color_falls_back_to_the_system_accent() {
+        assert_eq!(from_setting(Some("blue")).0, 0);
+        assert_eq!(from_setting(Some("#12")).0, 0);
+        assert_eq!(from_setting(Some("#abc")), (2, Color::from_rgb_u8(0xaa, 0xbb, 0xcc)));
+        assert_eq!(from_setting(Some("orange")).1, Color::from_rgb_u8(0xc2, 0x41, 0x0c));
+    }
+
+    #[test]
+    fn hex_parsing_trims_and_rejects_wrong_lengths_and_digits() {
+        assert_eq!(parse_hex(" #00ff7f "), Some(Color::from_rgb_u8(0, 255, 127)));
+        assert_eq!(parse_hex("00ff7f"), Some(Color::from_rgb_u8(0, 255, 127)));
+        assert_eq!(parse_hex("#00ff7"), None);
+        assert_eq!(parse_hex("#00ff7g"), None);
+        assert_eq!(parse_hex(""), None);
+    }
+
+    #[test]
+    fn applying_the_accent_sets_the_theme_of_the_window() {
+        crate::test_env::headless();
+        set(2, Color::from_rgb_u8(1, 2, 3));
+        set_text_scale(1.5);
+        let ui = crate::AppWindow::new().expect("window");
+        apply(&ui);
+        let theme = ui.global::<Theme>();
+        assert_eq!(theme.get_accent_mode(), 2);
+        assert_eq!(theme.get_accent_custom(), Color::from_rgb_u8(1, 2, 3));
+        assert_eq!(theme.get_text_scale(), 1.5);
+        set(0, Color::from_rgb_u8(0xc2, 0x41, 0x0c));
+        set_text_scale(1.0);
+    }
 }

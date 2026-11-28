@@ -1831,3 +1831,6 @@ pub fn debug_pose(time: f32, free: bool) {
 pub fn newest() -> Option<SceneWindow> {
     OPEN.with(|o| o.borrow().last().map(|(_, w, _)| w.clone_strong()))
 }
+
+#[cfg(test)]
+mod tests;

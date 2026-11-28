@@ -384,3 +384,6 @@ pub(crate) fn finish_setup(ui: &AppWindow, game_dir: PathBuf, magic: Option<Path
         show_error(ui, format!("Could not save settings: {e:#}"));
     }
 }
+
+#[cfg(test)]
+mod tests;

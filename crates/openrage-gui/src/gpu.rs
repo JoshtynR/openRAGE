@@ -1953,3 +1953,6 @@ mod tests {
             .expect("WGSL validates");
     }
 }
+
+#[cfg(test)]
+mod cpu;

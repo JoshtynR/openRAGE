@@ -262,3 +262,6 @@ pub(crate) fn set_accent() {
 pub(crate) fn newest() -> Option<PlayerWindow> {
     OPEN.with(|o| o.borrow().last().map(|(_, w, _)| w.clone_strong()))
 }
+
+#[cfg(test)]
+mod tests;

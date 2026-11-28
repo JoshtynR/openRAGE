@@ -104,3 +104,6 @@ pub(crate) fn filter_about(ui: &AppWindow, filter: &str) {
         ui.set_about_text(SharedString::new());
     }
 }
+
+#[cfg(test)]
+mod tests;

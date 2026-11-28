@@ -1147,15 +1147,4 @@ pub(crate) fn script_preview(rpf: &Rpf7, id: EntryId) -> Option<(Meta, String)> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn detects_text_and_binary() {
-        assert!(render(b"<?xml version=\"1.0\"?>\n<a/>").starts_with("<?xml"));
-        assert!(render(&[0u8, 1, 2, 3]).starts_with("00000000  00 01 02 03"));
-        let utf16: Vec<u8> =
-            [0xFF, 0xFE].into_iter().chain("hi".encode_utf16().flat_map(|u| u.to_le_bytes())).collect();
-        assert!(render(&utf16).starts_with("hi"));
-    }
-}
+mod tests;

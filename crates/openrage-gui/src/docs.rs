@@ -373,3 +373,6 @@ pub(crate) fn open_with_system(ui: &AppWindow, vpath: String) {
     };
     ui.set_status(msg.into());
 }
+
+#[cfg(test)]
+mod tests;

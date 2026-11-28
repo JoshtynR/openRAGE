@@ -311,3 +311,6 @@ pub(crate) fn export_sounds(ui: &AppWindow) {
         let _ = weak.upgrade_in_event_loop(move |ui| ui.set_status(msg.into()));
     });
 }
+
+#[cfg(test)]
+mod tests;

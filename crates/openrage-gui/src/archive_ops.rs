@@ -453,3 +453,6 @@ pub(crate) fn edit_texture(ui: &AppWindow, action: TextureAction) {
         });
     });
 }
+
+#[cfg(test)]
+mod tests;

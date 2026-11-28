@@ -243,4 +243,115 @@ mod tests {
         drop(video);
         assert!(*job.0.lock().unwrap() == Job::Stop);
     }
+
+    thread_local! {
+        static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// A window on Slint's testing backend (no display, no event loop) and the thread's app state with default
+    /// settings and no game.
+    fn window() -> AppWindow {
+        if !READY.with(|r| r.replace(true)) {
+            i_slint_backend_testing::init_no_event_loop();
+        }
+        let app = crate::initial_app(openrage_app::config::Config::default(), None, None);
+        APP.with(|a| *a.borrow_mut() = Some(app));
+        AppWindow::new().expect("the main window builds")
+    }
+
+    fn video() -> Video {
+        Video { job: Arc::new((Mutex::new(Job::Show(0)), Condvar::new())), fps: 25.0, frames: 50 }
+    }
+
+    fn rows(ui: &AppWindow) -> Vec<(String, String)> {
+        use slint::Model;
+        ui.get_info_rows().iter().map(|r| (r.key.to_string(), r.value.to_string())).collect()
+    }
+
+    #[test]
+    fn a_video_that_cannot_be_read_shows_the_error_with_its_facts() {
+        let ui = window();
+        with_app(|a| a.play_when_ready = true);
+        ui.set_preview_loading(true);
+        preview_event(&ui, Event::Failed("bad header".into()), vec![kv("Type", "Video")]);
+        assert_eq!(rows(&ui), [kv("Type", "Video"), kv("Error", "bad header")]);
+        assert!(!ui.get_preview_loading());
+        assert!(!with_app(|a| a.play_when_ready));
+    }
+
+    #[test]
+    fn an_opened_video_shows_its_facts_and_its_first_picture() {
+        let ui = window();
+        ui.set_preview_loading(true);
+        let picture = Picture::new(6, 4);
+        let facts = vec![kv("Frames", "50")];
+        preview_event(&ui, Event::Opened(facts, picture, video()), vec![kv("Type", "Video")]);
+        assert_eq!(rows(&ui), [kv("Type", "Video"), kv("Frames", "50")]);
+        assert!(ui.get_has_image() && ui.get_video_mode() && !ui.get_preview_loading());
+        let size = ui.get_preview_image().size();
+        assert_eq!((size.width, size.height), (6, 4));
+        assert!(with_app(|a| a.video.is_some()));
+    }
+
+    #[test]
+    fn opening_a_video_that_was_wanted_to_play_asks_for_its_window_and_forgets_the_wish() {
+        let ui = window();
+        with_app(|a| a.play_when_ready = true);
+        preview_event(&ui, Event::Opened(Vec::new(), Picture::new(1, 1), video()), Vec::new());
+        assert!(!with_app(|a| a.play_when_ready));
+    }
+
+    #[test]
+    fn the_sound_of_a_video_is_kept_for_the_player() {
+        let ui = window();
+        let pcm = Pcm { sample_rate: 1, channels: 1, samples: vec![0; 30] };
+        preview_event(&ui, Event::Sound(pcm, None), Vec::new());
+        assert!(ui.get_audio_mode() && !ui.get_audio_has_prev() && !ui.get_audio_has_next());
+        assert_eq!(with_app(|a| a.sound.as_ref().map(|p| p.samples.len())), Some(30));
+        assert_eq!(ui.get_audio_time().as_str(), "0:00.0 / 0:30.0");
+        assert_eq!(ui.get_status().as_str(), "");
+    }
+
+    #[test]
+    fn a_sound_that_cannot_be_read_is_reported_in_the_status() {
+        let ui = window();
+        let pcm = Pcm { sample_rate: 8000, channels: 1, samples: vec![0] };
+        preview_event(&ui, Event::Sound(pcm, Some("no codec".into())), Vec::new());
+        assert_eq!(ui.get_status().as_str(), "The sound of this video cannot be read: no codec");
+    }
+
+    #[test]
+    fn a_new_picture_replaces_the_preview() {
+        let ui = window();
+        preview_event(&ui, Event::Picture(Picture::new(3, 5)), Vec::new());
+        let size = ui.get_preview_image().size();
+        assert_eq!((size.width, size.height), (3, 5));
+    }
+
+    #[test]
+    fn a_job_is_only_sent_once_per_change() {
+        let v = video();
+        v.send(Job::Show(3));
+        v.send(Job::Show(3));
+        assert!(*v.job.0.lock().unwrap() == Job::Show(3));
+        v.send(Job::Stop);
+        assert!(*v.job.0.lock().unwrap() == Job::Stop);
+    }
+
+    #[test]
+    fn a_video_without_frames_shows_the_first_one() {
+        let v = Video { job: Arc::new((Mutex::new(Job::Show(5)), Condvar::new())), fps: 25.0, frames: 0 };
+        v.show_at(3.0);
+        assert!(*v.job.0.lock().unwrap() == Job::Show(0));
+    }
+
+    #[test]
+    fn a_video_without_a_game_folder_cannot_be_opened() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        open_video("movies/x.bik".into(), None, None, move |event| {
+            let _ = tx.send(matches!(&event, Event::Failed(e) if e == "no game folder"));
+            false
+        });
+        assert!(rx.recv().expect("the worker answers"), "the failure names the missing game folder");
+    }
 }

@@ -31,7 +31,11 @@ mod scene;
 mod search;
 mod setup_ui;
 mod sound_ui;
+#[cfg(test)]
+mod startup_tests;
 mod stream;
+#[cfg(test)]
+mod test_env;
 mod tools_ui;
 mod util;
 mod video_ui;

@@ -696,3 +696,6 @@ fn archive_rows(location: &Location) -> Meta {
         _ => Vec::new(),
     }
 }
+
+#[cfg(test)]
+mod tests;
