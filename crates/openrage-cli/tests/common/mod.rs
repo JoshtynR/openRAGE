@@ -25,7 +25,7 @@ static COUNTER: AtomicU32 = AtomicU32::new(0);
 impl Sandbox {
     pub fn new() -> Self {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("openrage-cli-test-{}-{n}", std::process::id()));
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("openrage-cli-test-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let game = root.join("game");
         let home = root.join("home");
