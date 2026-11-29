@@ -39,7 +39,9 @@ pub(crate) fn json_file(path: &Path, value: &Value) -> Result<()> {
     }
     let temp = path.with_extension("json.part");
     let file = File::create(&temp).with_context(|| format!("creating {}", temp.display()))?;
-    serde_json::to_writer_pretty(BufWriter::new(file), value)?;
+    let mut writer = BufWriter::new(file);
+    serde_json::to_writer_pretty(&mut writer, value)?;
+    writer.flush()?;
     if path.exists() {
         fs::remove_file(path)?;
     }
