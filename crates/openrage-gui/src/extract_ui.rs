@@ -211,7 +211,18 @@ fn extract_message(result: anyhow::Result<openrage_app::extract::ExtractSummary>
 mod tests;
 
 /// Export engine-ready assets using the same backend as the CLI.
-pub(crate) fn start_batch_export(ui: &AppWindow) {
+pub(crate) fn start_batch_export(ui: &AppWindow, models: bool, textures: bool, world: bool, overwrite: bool, threads: &str, limit: &str) {
+    let parse = |s: &str| -> Result<Option<usize>, ()> {
+        if s.trim().is_empty() { return Ok(None); }
+        s.trim().parse::<usize>().ok().filter(|n| *n > 0).map(Some).ok_or(())
+    };
+    let (Ok(threads), Ok(limit)) = (parse(threads), parse(limit)) else {
+        ui.set_status("Worker count and limit must be positive integers.".into());
+        return;
+    };
+    let options = openrage_app::gta6::export::Options {
+        threads, limit, overwrite, skip_models: !models, skip_textures: !textures, skip_world: !world,
+    };
     let Some(game) = with_app(|a| a.game_dir.clone()) else {
         ui.set_status("Select a GTA VI installation first.".into());
         return;
@@ -233,7 +244,7 @@ pub(crate) fn start_batch_export(ui: &AppWindow) {
         };
         let _ = weak.upgrade_in_event_loop(|ui| set_busy_cancellable(&ui, "Starting asset export…".into()));
         let result = openrage_app::gta6::export::run_with_progress(
-            &game, &out, openrage_app::gta6::export::Options::default(), &cancel,
+            &game, &out, options, &cancel,
             &mut |msg| { let _ = weak.upgrade_in_event_loop(move |ui| ui.set_status(msg.into())); },
         );
         let msg = match result {
