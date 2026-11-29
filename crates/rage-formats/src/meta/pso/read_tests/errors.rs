@@ -135,3 +135,18 @@ fn a_structure_array_longer_than_its_block_stops_at_the_block_end() {
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(xml.matches("<Item>").count(), 2);
 }
+
+#[test]
+fn a_nested_array_whose_inner_array_fails_closes_its_element() {
+    let spec = one(false, |d, _| {
+        let number = d.info(UINT, 0, 0);
+        let inner = d.info(ARRAY, 3, number);
+        d.add("tf", ARRAY, 1, 32, 2 << 16 | inner);
+    });
+    let (xml, errors) = read(&spec);
+    assert_eq!(errors, ["tf: unsupported array subtype 3"]);
+    assert_eq!(
+        xml,
+        lines(&["<tsone>", " <tf>", " </tf>", " <error>tf: unsupported array subtype 3</error>", "</tsone>"])
+    );
+}

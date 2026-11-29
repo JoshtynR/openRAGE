@@ -215,3 +215,13 @@ fn strings_are_listed_once_in_order_of_first_use() {
     assert_eq!(sco(&code).strings(), ["zeta", "alpha"]);
     assert!(sco(&[34]).strings().is_empty());
 }
+
+#[test]
+fn a_string_that_ends_in_a_quote_keeps_it() {
+    // The strings are listed as the disassembly writes them: escaped, without the enclosing quotes.
+    let text = b"say \"hi\"";
+    let mut code = vec![67, text.len() as u8 + 1];
+    code.extend(text);
+    code.extend([0, 0]);
+    assert_eq!(sco(&code).strings(), [r#"say \"hi\""#]);
+}

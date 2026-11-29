@@ -180,3 +180,12 @@ fn a_flushed_piece_that_runs_out_of_bytes_early_is_damaged() {
     raw[0] |= 1 << 4;
     assert!(decode_lanes(&raw, &[4], symbols.len()).is_err());
 }
+
+#[test]
+fn a_lane_that_reaches_its_home_state_before_its_last_symbol_is_damaged() {
+    let (_, raw) = cheap_stream(4, 0);
+    assert_eq!(decode_lanes(&raw, &[4], 2).unwrap_err(), damaged("a lane ends before its last symbol"));
+    let (_, other) = cheap_stream(4, 1);
+    let raw = interleave(&[other, raw]);
+    assert_eq!(decode_lanes(&raw, &[4, 4], 2).unwrap_err(), damaged("a lane ends before its last symbol"));
+}

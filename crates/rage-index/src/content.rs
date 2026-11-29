@@ -191,23 +191,24 @@ fn parse_gxt(data: &[u8]) -> Option<String> {
     if data.len() < 12 || data[0..4] != [4, 0, 16, 0] || &data[4..8] != b"TABL" {
         return None;
     }
+    let word = |at: usize| data.get(at..)?.first_chunk::<4>().map(|b| u32::from_le_bytes(*b));
     let block = |at: usize, magic: &[u8; 4]| -> Option<(usize, usize)> {
-        (data.get(at..at + 4)? == magic).then(|| (at + 8, u32_le(data, at + 4) as usize))
+        (data.get(at..)?.first_chunk::<4>()? == magic).then_some((at + 8, word(at + 4)? as usize))
     };
     let (tabl, tabl_len) = block(4, b"TABL")?;
     let mut out = String::new();
     for k in 0..tabl_len / 12 {
         let rec = tabl + k * 12;
         let name = data.get(rec..rec + 8)?;
-        let mut at = u32_le(data, rec + 8) as usize;
+        let mut at = word(rec + 8)? as usize;
         if !name.starts_with(b"MAIN\0") {
             at += 8;
         }
         let (keys, keys_len) = block(at, b"TKEY")?;
         let (strings, _) = block(keys + keys_len, b"TDAT")?;
         for i in 0..keys_len / 8 {
-            let offset = u32_le(data, keys + i * 8) as usize;
-            let hash = u32_le(data, keys + i * 8 + 4);
+            let offset = word(keys + i * 8)? as usize;
+            let hash = word(keys + i * 8 + 4)?;
             let start = strings + offset;
             let units: Vec<u16> = data
                 .get(start..)?
@@ -297,6 +298,22 @@ mod tests {
         let (body, dict) = content_for("american.gxt", &d).unwrap();
         assert_eq!(body, "0x00022197 HOME\n");
         assert!(dict.is_empty());
+    }
+
+    #[test]
+    fn a_gta4_gxt_cut_after_a_magic_has_no_content() {
+        let mut d = vec![4, 0, 16, 0];
+        d.extend(b"TABL");
+        assert!(content_for("american.gxt", &d).is_none());
+        d.extend(12u32.to_le_bytes());
+        d.extend(b"MAIN\0\0\0\0");
+        assert!(content_for("american.gxt", &d).is_none());
+        d.extend(24u32.to_le_bytes());
+        d.extend(b"TKEY");
+        assert!(content_for("american.gxt", &d).is_none());
+        d.extend(8u32.to_le_bytes());
+        d.extend(0u32.to_le_bytes());
+        assert!(content_for("american.gxt", &d).is_none());
     }
 
     #[test]

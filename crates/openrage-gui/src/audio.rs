@@ -52,7 +52,8 @@ impl rodio::Source for Samples {
     }
 
     fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
-        let frame = (pos.as_secs_f64() * f64::from(self.pcm.sample_rate)) as usize;
+        // At the rate the sound is played at (1 Hz for a rate of 0).
+        let frame = (pos.as_secs_f64() * f64::from(self.sample_rate().get())) as usize;
         self.next = frame.saturating_mul(self.channel_count()).min(self.pcm.samples.len());
         Ok(())
     }
@@ -236,7 +237,7 @@ mod tests {
         let mut s = Samples { pcm: pcm(0, 0, vec![0; 4]), next: 0 };
         assert_eq!((s.channels().get(), s.sample_rate().get()), (1, 1));
         s.try_seek(Duration::from_secs(2)).unwrap();
-        assert_eq!(s.next, 0, "a frame is a second times a rate of zero");
+        assert_eq!(s.next, 2, "seeking goes by the rate it is played at, one frame a second");
         assert_eq!(s.channel_count(), 1);
     }
 

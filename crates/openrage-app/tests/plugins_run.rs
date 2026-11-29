@@ -176,16 +176,16 @@ fn a_batch_goes_on_after_a_failure_and_reports_progress() {
     assert_eq!(
         seen,
         [
-            (0, 3, "dir/c.txt".to_owned()),
+            (0, 3, "dir/a.txt".to_owned()),
             (1, 3, "dir/b.txt".to_owned()),
-            (2, 3, "dir/a.txt".to_owned()),
+            (2, 3, "dir/c.txt".to_owned()),
             (3, 3, String::new())
         ]
     );
     assert_eq!(result.files, 2, "the file that could not be read was not handed to the plugin");
     assert!(!result.cancelled);
     let failed: Vec<&str> = result.failures.iter().map(|(p, _)| p.as_str()).collect();
-    assert_eq!(failed, ["dir/c.txt", "dir/b.txt", "dir/a.txt"], "the files of a folder come in reverse listing order");
+    assert_eq!(failed, ["dir/a.txt", "dir/b.txt", "dir/c.txt"], "the files of a folder come in listing order");
     assert_eq!(result.failures[1].1, "dir/b.txt: cannot be read");
     assert!(result.outputs.is_empty());
 }

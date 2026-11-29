@@ -139,8 +139,10 @@ fn a_loose_file_is_removed_from_the_mods_folder_only() {
     remove_loose(game.path(), "mods/readme.txt", "remove").unwrap();
     assert!(!game.join("mods/Readme.TXT").exists());
     undo_last(game.path()).unwrap().unwrap();
-    let restored = std::fs::read(game.join("mods/readme.txt")).unwrap();
-    assert_eq!(restored, b"changed", "restored under the spelling it was removed with");
+    let restored = std::fs::read(game.join("mods/Readme.TXT")).unwrap();
+    assert_eq!(restored, b"changed", "restored under the spelling it had, not the one it was removed with");
+    let names: Vec<_> = std::fs::read_dir(game.join("mods")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert!(names.iter().any(|n| n == "Readme.TXT") && !names.iter().any(|n| n == "readme.txt"));
 }
 
 #[test]

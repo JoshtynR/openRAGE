@@ -182,6 +182,9 @@ fn piece_end(l: &mut Lane, st: u64, next: bool) -> Result<(), BcpackError> {
         }
     } else if l.left == 0 && !next {
         l.done = true;
+    } else if st == LOW {
+        // At its home state with symbols to come, the lane takes no byte and decodes nothing: it would stall.
+        return Err(damaged("a lane ends before its last symbol"));
     }
     Ok(())
 }

@@ -170,10 +170,11 @@ pub fn texture_difference(x: &crate::texture::Texture, y: &crate::texture::Textu
         format!("{:?} instead of {:?}", y.dimension, x.dimension)
     } else if x.usage != y.usage {
         format!("usage {} instead of {}", y.usage, x.usage)
-    } else if x.data != y.data {
+    } else if x.data.len() != y.data.len() {
         format!("{} bytes of pixels instead of {}", y.data.len(), x.data.len())
     } else {
-        return None;
+        let at = x.data.iter().zip(&y.data).position(|(p, q)| p != q)?;
+        format!("pixels differ, first at byte {at} of {}", x.data.len())
     };
     Some(format!("texture {} differs after reading back: {what}", x.name))
 }

@@ -151,6 +151,19 @@ fn a_deleted_file_comes_back_on_undo() {
 }
 
 #[test]
+fn a_file_deleted_under_another_spelling_comes_back_under_its_own() {
+    let s = Scratch::new("journal-delete-case");
+    s.write("mods/sub/a.txt", b"keep");
+    let j = journal(&s);
+    j.delete_file("SUB/A.TXT", "delete").unwrap();
+    assert_eq!(j.entries().unwrap()[0].archive, "sub/a.txt");
+    j.undo_last().unwrap();
+    assert_eq!(std::fs::read(s.join("mods/sub/a.txt")).unwrap(), b"keep");
+    let names: Vec<_> = std::fs::read_dir(s.join("mods/sub")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(names, ["a.txt"]);
+}
+
+#[test]
 fn a_group_is_undone_together_newest_first() {
     let s = Scratch::new("journal-group");
     s.write("mods/.keep", b"");

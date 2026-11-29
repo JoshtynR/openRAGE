@@ -102,6 +102,14 @@ fn the_overlay_path_follows_the_existing_case() {
 }
 
 #[test]
+fn the_overlay_path_is_in_the_mods_folder_as_it_is_spelled() {
+    let game = Scratch::new();
+    game.write("MODS/x.txt", b"x");
+    let p = overlay_path(game.path(), "data/new.txt").unwrap();
+    assert_eq!(p, game.path().join("MODS").join("data/new.txt"));
+}
+
+#[test]
 fn the_overlay_path_of_a_missing_file_is_below_the_mods_folder() {
     let game = Scratch::new();
     game.write("x.txt", b"x");

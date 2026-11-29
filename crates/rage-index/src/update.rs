@@ -652,14 +652,16 @@ fn stored_sources(conn: &rusqlite::Connection) -> Result<HashMap<String, StoredS
         .collect::<Result<_, _>>()?)
 }
 
-/// The ids of the sources to drop; counts the archives that stay and the ones that are gone.
+/// The ids of the sources to drop and how many of them are archives (gone or
+/// changed); counts the archives that stay and the ones that are gone.
 fn stale_sources(
     stored: &HashMap<String, StoredSource>,
     archives: &[DiskArchive],
     stats: &mut UpdateStats,
-) -> Vec<i64> {
+) -> (Vec<i64>, usize) {
     let on_disk: HashMap<&str, &DiskArchive> = archives.iter().map(|a| (a.rel.as_str(), a)).collect();
     let mut stale: Vec<i64> = Vec::new();
+    let mut archives_dropped = 0;
     for (path, &(id, size, mtime)) in stored {
         if path.is_empty() {
             stale.push(id); // loose files are always re-listed
@@ -667,15 +669,18 @@ fn stale_sources(
         }
         match on_disk.get(path.as_str()) {
             Some(a) if a.size == size && a.mtime == mtime => stats.archives_unchanged += 1,
-            _ => {
+            Some(_) => {
+                stale.push(id); // read again below
+                archives_dropped += 1;
+            }
+            None => {
                 stale.push(id);
-                if !path.is_empty() {
-                    stats.archives_removed += 1;
-                }
+                archives_dropped += 1;
+                stats.archives_removed += 1;
             }
         }
     }
-    stale
+    (stale, archives_dropped)
 }
 
 /// The archives that are new or differ from the stored ones, big ones first.
@@ -709,7 +714,7 @@ impl Index {
 
         // Which archives changed?
         let stored = stored_sources(&self.conn)?;
-        let stale = stale_sources(&stored, &archives, &mut stats);
+        let (stale, archives_dropped) = stale_sources(&stored, &archives, &mut stats);
         let todo = archives_to_read(&archives, &stored);
         self.drop_stale(&stale, Batch { records: loose, dictionary: loose_words, ..Default::default() })?;
 
@@ -726,7 +731,7 @@ impl Index {
 
         stats.cancelled = cancel.load(Ordering::Relaxed) && done < run.total;
         if !stats.cancelled {
-            self.record_update_time(&stats)?;
+            self.record_update_time(stats.archives_indexed + archives_dropped > 0)?;
         }
         stats.seconds = started.elapsed().as_secs_f32();
         Ok(stats)
@@ -745,12 +750,11 @@ impl Index {
         Ok(())
     }
 
-    fn record_update_time(&self, stats: &UpdateStats) -> Result<(), IndexError> {
+    fn record_update_time(&self, changed: bool) -> Result<(), IndexError> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         // Caches built from the index (the world map) only need rebuilding
         // when its contents changed, not after every check. Indexes from
         // before `changed_at` last changed at their last update.
-        let changed = stats.archives_indexed > 0 || stats.archives_removed > 0;
         let previous = schema::get_meta(&self.conn, "changed_at")?.or(schema::get_meta(&self.conn, "updated_at")?);
         match previous {
             Some(at) if !changed => schema::set_meta(&self.conn, "changed_at", &at)?,

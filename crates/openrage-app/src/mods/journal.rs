@@ -143,8 +143,10 @@ impl Journal {
         vfs::safe_relative_path(rel).with_context(|| format!("{rel}: not a valid relative path"))?;
         let path = vfs::find_case_insensitive(&self.mods, rel).filter(|p| p.is_file()).context("no such file")?;
         let previous = fs::read(&path)?;
+        // Undo puts it back under the name it had, not the one asked for.
+        let on_disk = path.strip_prefix(&self.mods).map_or(rel.to_owned(), |p| p.to_string_lossy().replace('\\', "/"));
         // Recorded as "written, existed": undo restores the content.
-        self.write(&Kind::FileWritten { in_game: false, existed: true }, rel, description, Some(&previous))?;
+        self.write(&Kind::FileWritten { in_game: false, existed: true }, &on_disk, description, Some(&previous))?;
         fs::remove_file(&path)?;
         Ok(())
     }

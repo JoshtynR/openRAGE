@@ -347,14 +347,16 @@ fn a_nested_wasm_path_is_packed_below_its_folder() {
 }
 
 #[test]
-fn a_wasm_path_with_a_backslash_cannot_be_packed() {
+fn a_wasm_path_with_a_backslash_is_packed_and_installed_with_a_slash() {
     let s = Scratch::new();
     let src = s.dir("src");
     fs::write(src.join("plugin.toml"), manifest_text("demo").replace("demo.wasm", "bin\\\\demo.wasm")).unwrap();
     fs::create_dir_all(src.join("bin")).unwrap();
     fs::write(src.join("bin").join("demo.wasm"), WASM).unwrap();
-    let e = format!("{:#}", pack(&src, None).err().unwrap());
-    assert!(e.contains("does not contain"), "{e}");
+    let pkg = Package::from_bytes(&pack(&src, None).unwrap()).unwrap();
+    assert!(pkg.files.iter().any(|(n, _)| n == "bin/demo.wasm"));
+    let dir = pkg.install(&s.dir("plugins")).unwrap();
+    assert_eq!(fs::read(dir.join("bin").join("demo.wasm")).unwrap(), WASM);
 }
 
 #[test]

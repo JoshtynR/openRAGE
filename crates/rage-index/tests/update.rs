@@ -101,6 +101,7 @@ fn only_a_changed_archive_is_read_again() {
         .unwrap();
     assert_eq!(read, ["update.rpf"]);
     assert_eq!((stats.archives_indexed, stats.archives_unchanged), (1, 1));
+    assert_eq!(stats.archives_removed, 0, "a changed archive is not gone");
     assert!(vpaths(&index, "x.txt").is_empty(), "entries of the old version are gone");
     assert_eq!(vpaths(&index, "y.txt"), ["update.rpf/y.txt"]);
     assert_eq!(vpaths(&index, "update text"), ["update.rpf/y.txt"]);

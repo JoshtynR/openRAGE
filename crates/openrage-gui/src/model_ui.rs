@@ -278,7 +278,9 @@ fn ped_models(index: &Index, profile: &suggest::Profile) -> Vec<String> {
         let is_female = n.contains("_f_") || n.starts_with("a_f") || n.starts_with("s_f");
         (is_female != profile.female, v.starts_with("update"), n)
     });
-    peds.dedup_by(|a, b| suggest::model_stem(a) == suggest::model_stem(b));
+    // Once each, the base game's copy (sorted before the update's).
+    let mut seen = std::collections::HashSet::new();
+    peds.retain(|v| seen.insert(suggest::model_stem(v)));
     peds.truncate(150);
     peds
 }

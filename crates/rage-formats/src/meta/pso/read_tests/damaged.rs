@@ -41,7 +41,10 @@ fn map_problems_are_reported() {
         put(buf, at, &to_nowhere);
     });
     spec.blocks.push((ARRAYINFO, pair));
-    assert_eq!(root_only(&spec), ["tf: map item block not found"]);
+    let (xml, errors) = read(&spec);
+    assert_eq!(errors, ["tf: map item block not found"]);
+    // The map's element is closed before the error is written.
+    assert_eq!(xml, lines(&["<tsone>", " <tf>", " </tf>", " <error>tf: map item block not found</error>", "</tsone>"]));
 }
 
 #[test]
