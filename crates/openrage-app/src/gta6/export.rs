@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, ensure};
 use rage_formats::texture::dds;
@@ -133,7 +134,7 @@ fn one_model(
     }))
 }
 
-fn export_models(game: &Path, out: &Path, options: Options) -> Result<Value> {
+fn export_models(game: &Path, out: &Path, options: Options, cancel: &AtomicBool, progress: &mut dyn FnMut(String)) -> Result<Value> {
     let path = crate::index_path(game).context("could not locate the game index")?;
     ensure!(path.exists(), "missing search index; run openrage --game <DIR> index first");
     let index = rage_index::Index::open(&path)?;
@@ -144,7 +145,9 @@ fn export_models(game: &Path, out: &Path, options: Options) -> Result<Value> {
     let mut log = manifest(out, "models")?;
     let (mut written, mut existing, mut failed) = (0usize, 0usize, 0usize);
 
-    for (_, source) in files.into_iter().take(selected) {
+    for (i, (_, source)) in files.into_iter().take(selected).enumerate() {
+        if cancel.load(Ordering::Relaxed) { break; }
+        if i.is_multiple_of(20) { progress(format!("Models: {i}/{selected} sources — {written} written, {existing} existing, {failed} failed")); }
         let result: Result<Vec<Value>> = (|| {
             if source.to_ascii_lowercase().ends_with(".#dd") {
                 let (Node::Rpf9File(rpf, entry), _) = rage_mods::resolve(game, &source, None)?
@@ -197,7 +200,7 @@ fn export_models(game: &Path, out: &Path, options: Options) -> Result<Value> {
     Ok(json!({ "source_files_selected": selected, "written": written, "existing": existing, "failed_items_or_sources": failed }))
 }
 
-fn export_textures(game: &Path, out: &Path, options: Options) -> Result<Value> {
+fn export_textures(game: &Path, out: &Path, options: Options, cancel: &AtomicBool, progress: &mut dyn FnMut(String)) -> Result<Value> {
     let mut pools = Vec::new();
     crate::detect::collect_archives(game, &["ttpf"], &mut pools);
     pools.sort();
@@ -206,6 +209,7 @@ fn export_textures(game: &Path, out: &Path, options: Options) -> Result<Value> {
     let mut selected_keys = HashSet::new();
     let (mut attempted, mut written, mut existing, mut failed) = (0usize, 0usize, 0usize, 0usize);
     for path in &pools {
+        if cancel.load(Ordering::Relaxed) { break; }
         let pool = match Pool::open(path) {
             Ok(pool) => pool,
             Err(error) => {
@@ -218,6 +222,8 @@ fn export_textures(game: &Path, out: &Path, options: Options) -> Result<Value> {
             }
         };
         for (number, &key) in pool.keys().iter().enumerate() {
+            if cancel.load(Ordering::Relaxed) { break; }
+            if attempted.is_multiple_of(100) { progress(format!("Textures: {attempted} attempted — {written} written, {existing} existing, {failed} failed")); }
             if key == 0 || seen.contains(&key) { continue; }
             if !selected_keys.contains(&key) && selected_keys.len() >= options.limit.unwrap_or(usize::MAX) {
                 continue;
@@ -286,6 +292,11 @@ fn export_textures(game: &Path, out: &Path, options: Options) -> Result<Value> {
 /// Exports supported resources from a locally readable GTA VI installation.
 /// Output must be outside the game installation.
 pub fn run(game: &Path, out: &Path, options: Options) -> Result<()> {
+    run_with_progress(game, out, options, &AtomicBool::new(false), &mut |msg| eprintln!("{msg}"))
+}
+
+/// Shared CLI and GUI export entry point.
+pub fn run_with_progress(game: &Path, out: &Path, options: Options, cancel: &AtomicBool, progress: &mut dyn FnMut(String)) -> Result<()> {
     ensure!(crate::detect::is_gta6_dir(game), "this exporter supports GTA VI installations only");
     let game_abs = fs::canonicalize(game).context("could not resolve game directory")?;
     fs::create_dir_all(out)?;
@@ -299,17 +310,18 @@ pub fn run(game: &Path, out: &Path, options: Options) -> Result<()> {
         "warning": "Unsupported and unreadable assets remain unexported; see manifests"
     });
     if !options.skip_models {
-        eprintln!("Exporting models to GLB...");
-        report["models"] = export_models(game, out, options)?;
+        progress("Exporting models to GLB...".into());
+        report["models"] = export_models(game, out, options, cancel, progress)?;
     }
-    if !options.skip_textures {
-        eprintln!("Exporting textures to DDS...");
-        report["textures"] = export_textures(game, out, options)?;
+    if !options.skip_textures && !cancel.load(Ordering::Relaxed) {
+        progress("Exporting textures to DDS...".into());
+        report["textures"] = export_textures(game, out, options, cancel, progress)?;
     }
-    if !options.skip_world {
-        eprintln!("Exporting world placements to JSON...");
+    if !options.skip_world && !cancel.load(Ordering::Relaxed) {
+        progress("Exporting world placements to JSON (cancellation takes effect after this stage)...".into());
         report["world"] = super::world::export_json(game, &out.join("world"), options.limit, options.overwrite)?;
     }
+    report["cancelled"] = json!(cancel.load(Ordering::Relaxed));
     json_file(&out.join("manifests").join("summary.json"), &report)?;
     eprintln!("Export complete: {}", out.join("manifests/summary.json").display());
     Ok(())
