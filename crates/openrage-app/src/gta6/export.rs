@@ -2,6 +2,8 @@
 //! Unreadable resources are recorded in JSONL manifests rather than stopping the run.
 
 use std::collections::HashSet;
+use rayon::prelude::*;
+use std::time::Instant;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -20,6 +22,8 @@ use crate::models::{self, LoadedModel};
 pub struct Options {
     /// Limit the model source files and unique texture keys attempted per run.
     pub limit: Option<usize>,
+    /// Worker count; None uses available parallelism.
+    pub threads: Option<usize>,
     /// Overwrite existing files, otherwise resume by skipping nonempty outputs.
     pub overwrite: bool,
     pub skip_models: bool,
@@ -134,7 +138,7 @@ fn one_model(
     }))
 }
 
-fn export_models(game: &Path, out: &Path, options: Options, cancel: &AtomicBool, progress: &mut dyn FnMut(String)) -> Result<Value> {
+fn export_models(game: &Path, out: &Path, options: Options, cancel: &AtomicBool, progress: &mut (dyn FnMut(String) + Send)) -> Result<Value> {
     let path = crate::index_path(game).context("could not locate the game index")?;
     ensure!(path.exists(), "missing search index; run openrage --game <DIR> index first");
     let index = rage_index::Index::open(&path)?;
@@ -145,9 +149,14 @@ fn export_models(game: &Path, out: &Path, options: Options, cancel: &AtomicBool,
     let mut log = manifest(out, "models")?;
     let (mut written, mut existing, mut failed) = (0usize, 0usize, 0usize);
 
-    for (i, (_, source)) in files.into_iter().take(selected).enumerate() {
+    let started = Instant::now();
+    let mut processed = 0usize;
+    let files: Vec<_> = files.into_iter().take(selected).collect();
+    for batch in files.chunks(rayon::current_num_threads().max(1) * 2) {
         if cancel.load(Ordering::Relaxed) { break; }
-        if i.is_multiple_of(20) { progress(format!("Models: {i}/{selected} sources — {written} written, {existing} existing, {failed} failed")); }
+        let results: Vec<_> = batch.par_iter().filter_map(|(_, source)| {
+        if cancel.load(Ordering::Relaxed) { return None; }
+        let source = source.clone();
         let result: Result<Vec<Value>> = (|| {
             if source.to_ascii_lowercase().ends_with(".#dd") {
                 let (Node::Rpf9File(rpf, entry), _) = rage_mods::resolve(game, &source, None)?
@@ -157,6 +166,7 @@ fn export_models(game: &Path, out: &Path, options: Options, cancel: &AtomicBool,
                 let drawables = crate::gta6_models::load(&rpf, entry)?;
                 let mut outputs = Vec::new();
                 for (i, (name, drawable)) in drawables.into_iter().enumerate() {
+                    if cancel.load(Ordering::Relaxed) { break; }
                     let suffix = format!("{i:04}_{name}");
                     let member = LoadedModel::from_drawables(vec![(name, drawable)]);
                     match one_model(out, &source, &suffix, &member.drawables[0].0, &member, options.overwrite) {
@@ -176,6 +186,10 @@ fn export_models(game: &Path, out: &Path, options: Options, cancel: &AtomicBool,
                 Ok(vec![one_model(out, &source, "", stem, &model, options.overwrite)?])
             }
         })();
+        Some((source, result))
+        }).collect();
+        for (source, result) in results {
+        processed += 1;
         match result {
             Ok(items) => for item in items {
                 match item["status"].as_str() {
@@ -192,9 +206,11 @@ fn export_models(game: &Path, out: &Path, options: Options, cancel: &AtomicBool,
                 }))?;
             }
         }
-        if (written + existing + failed).is_multiple_of(100) {
-            eprintln!("Models: wrote {written}, existing {existing}, failed {failed}");
         }
+        log.flush()?;
+        let rate = processed as f64 / started.elapsed().as_secs_f64().max(0.001);
+        let eta = (selected.saturating_sub(processed) as f64 / rate.max(0.001)) as u64;
+        progress(format!("Models: {processed}/{selected} sources — {written} written, {existing} existing, {failed} failed — {rate:.1}/s, ETA {}m {}s", eta / 60, eta % 60));
     }
     log.flush()?;
     Ok(json!({ "source_files_selected": selected, "written": written, "existing": existing, "failed_items_or_sources": failed }))
@@ -302,6 +318,7 @@ pub fn run_with_progress(game: &Path, out: &Path, options: Options, cancel: &Ato
     fs::create_dir_all(out)?;
     let out_abs = fs::canonicalize(out)?;
     ensure!(!out_abs.starts_with(&game_abs), "choose an output directory outside the game installation");
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(options.threads.unwrap_or(0)).build()?;
     let mut report = json!({
         "format": "OpenRAGE batch export v1",
         "game": game.display().to_string(),
@@ -311,15 +328,15 @@ pub fn run_with_progress(game: &Path, out: &Path, options: Options, cancel: &Ato
     });
     if !options.skip_models {
         progress("Exporting models to GLB...".into());
-        report["models"] = export_models(game, out, options, cancel, progress)?;
+        report["models"] = pool.install(|| export_models(game, out, options, cancel, progress))?;
     }
     if !options.skip_textures && !cancel.load(Ordering::Relaxed) {
         progress("Exporting textures to DDS...".into());
         report["textures"] = export_textures(game, out, options, cancel, progress)?;
     }
     if !options.skip_world && !cancel.load(Ordering::Relaxed) {
-        progress("Exporting world placements to JSON (cancellation takes effect after this stage)...".into());
-        report["world"] = super::world::export_json(game, &out.join("world"), options.limit, options.overwrite)?;
+        progress("Exporting world placements to JSON...".into());
+        report["world"] = pool.install(|| super::world::export_json_controlled(game, &out.join("world"), options.limit, options.overwrite, cancel, &std::sync::Mutex::new(progress)))?;
     }
     report["cancelled"] = json!(cancel.load(Ordering::Relaxed));
     json_file(&out.join("manifests").join("summary.json"), &report)?;
