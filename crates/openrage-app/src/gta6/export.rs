@@ -156,8 +156,15 @@ fn export_models(game: &Path, out: &Path, options: Options) -> Result<Value> {
                 for (i, (name, drawable)) in drawables.into_iter().enumerate() {
                     let suffix = format!("{i:04}_{name}");
                     let member = LoadedModel::from_drawables(vec![(name, drawable)]);
-                    outputs.push(one_model(out, &source, &suffix, &member.drawables[0].0, &member, options.overwrite)?);
+                    match one_model(out, &source, &suffix, &member.drawables[0].0, &member, options.overwrite) {
+                        Ok(item) => outputs.push(item),
+                        Err(error) => outputs.push(json!({
+                            "source": source, "member": suffix, "status": "failed",
+                            "error": error.to_string()
+                        })),
+                    }
                 }
+                ensure!(!outputs.is_empty(), "dictionary contains no drawables");
                 Ok(outputs)
             } else {
                 let model = models::load(game, None, &source)?;
@@ -168,7 +175,11 @@ fn export_models(game: &Path, out: &Path, options: Options) -> Result<Value> {
         })();
         match result {
             Ok(items) => for item in items {
-                if item["status"] == "existing" { existing += 1; } else { written += 1; }
+                match item["status"].as_str() {
+                    Some("existing") => existing += 1,
+                    Some("written") => written += 1,
+                    _ => failed += 1,
+                }
                 json_line(&mut log, &item)?;
             },
             Err(error) => {
@@ -183,7 +194,7 @@ fn export_models(game: &Path, out: &Path, options: Options) -> Result<Value> {
         }
     }
     log.flush()?;
-    Ok(json!({ "source_files_selected": selected, "written": written, "existing": existing, "failed_sources": failed }))
+    Ok(json!({ "source_files_selected": selected, "written": written, "existing": existing, "failed_items_or_sources": failed }))
 }
 
 fn export_textures(game: &Path, out: &Path, options: Options) -> Result<Value> {
