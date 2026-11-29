@@ -159,19 +159,38 @@ fn export_models(game: &Path, out: &Path, options: Options, refs: Option<&(HashS
 
     let started = Instant::now();
     let mut processed = 0usize;
-    let files: Vec<_> = files.into_iter().take(selected).collect();
-    for batch in files.chunks(rayon::current_num_threads().max(1) * 2) {
+    // Keep a bounded number of archives open, and process their entries in parallel.
+    let mut archives = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for (_, source) in files.into_iter().take(selected) {
+        let archive = source.rsplit_once(".rpf/").map(|(a, _)| format!("{a}.rpf")).unwrap_or_default();
+        archives.entry(archive).or_default().push(source);
+    }
+    let archive_count = archives.len();
+    let archives: Vec<_> = archives.into_iter().collect();
+    for batch in archives.chunks(rayon::current_num_threads().clamp(1, 4)) {
         if cancel.load(Ordering::Relaxed) { break; }
-        let results: Vec<_> = batch.par_iter().filter_map(|(_, source)| {
+        let results: Vec<_> = batch.par_iter().flat_map(|(archive, sources)| {
+            let opened = match rage_mods::resolve(game, archive, None) {
+                Ok((Node::Rpf9Dir(rpf, _), _)) => rpf.entries().ok().map(|entries| (rpf, entries)),
+                _ => None,
+            };
+            sources.par_iter().filter_map(move |source| {
         if cancel.load(Ordering::Relaxed) { return None; }
         let source = source.clone();
         let result: Result<Vec<Value>> = (|| {
+            // Fall back to the original resolver if a grouped lookup fails.
+            let grouped = opened.as_ref().and_then(|(rpf, entries)| {
+                let (_, file) = source.rsplit_once(".rpf/")?;
+                Some((rpf, rpf.find(entries, file)?))
+            });
             if source.to_ascii_lowercase().ends_with(".#dd") {
-                let (Node::Rpf9File(rpf, entry), _) = rage_mods::resolve(game, &source, None)?
-                else {
-                    anyhow::bail!("not an RPF9 model dictionary");
+                let drawables = if let Some((rpf, entry)) = grouped {
+                    crate::gta6_models::load(rpf, entry)?
+                } else {
+                    let (Node::Rpf9File(rpf, entry), _) = rage_mods::resolve(game, &source, None)?
+                    else { anyhow::bail!("not an RPF9 model dictionary"); };
+                    crate::gta6_models::load(&rpf, entry)?
                 };
-                let drawables = crate::gta6_models::load(&rpf, entry)?;
                 let mut outputs = Vec::new();
                 for (i, (name, drawable)) in drawables.into_iter().enumerate() {
                     if cancel.load(Ordering::Relaxed) { break; }
@@ -192,13 +211,14 @@ fn export_models(game: &Path, out: &Path, options: Options, refs: Option<&(HashS
                 ensure!(!outputs.is_empty(), "dictionary contains no drawables");
                 Ok(outputs)
             } else {
-                let model = models::load(game, None, &source)?;
+                let model = if let Some((rpf, entry)) = grouped { models::load_gta6(game, rpf, entry, &source)? } else { models::load(game, None, &source)? };
                 let filename = source.rsplit('/').next().unwrap_or(&source);
                 let stem = filename.rsplit_once('.').map_or(filename, |(stem, _)| stem);
                 Ok(vec![one_model(out, &source, "", stem, &model, options.overwrite)?])
             }
         })();
         Some((source, result))
+        }).collect::<Vec<_>>()
         }).collect();
         for (source, result) in results {
         processed += 1;
@@ -242,7 +262,7 @@ fn export_models(game: &Path, out: &Path, options: Options, refs: Option<&(HashS
         missing.sort();
         json_file(&out.join("manifests/world-dependencies.json"), &json!({"referenced_models": wanted.len(), "resolved_models": resolved.len(), "unresolved_or_not_exported": missing, "scan_failures": scan_failures, "texture_keys": texture_keys.len()}))?;
     }
-    Ok(json!({ "source_files_selected": selected, "written": written, "existing": existing, "failed_items_or_sources": failed }))
+    Ok(json!({ "source_files_selected": selected, "archive_groups": archive_count, "written": written, "existing": existing, "failed_items_or_sources": failed }))
 }
 
 fn export_textures(game: &Path, out: &Path, options: Options, wanted: Option<&HashSet<u64>>, cancel: &AtomicBool, progress: &mut (dyn FnMut(String) + Send)) -> Result<Value> {
