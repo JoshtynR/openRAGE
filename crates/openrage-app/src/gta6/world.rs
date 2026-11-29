@@ -1100,3 +1100,45 @@ pub fn export_json_controlled(game: &Path, out: &Path, limit: Option<usize>, ove
     super::export::json_file(&out.join("index.json"), &report)?;
     Ok(report)
 }
+
+
+/// Scan placement references and dictionary headers without loading geometry.
+pub(crate) fn export_references(game: &Path, cancel: &std::sync::atomic::AtomicBool, progress: &Mutex<&mut (dyn FnMut(String) + Send)>) -> Result<(HashSet<u32>, HashMap<String, HashMap<usize, u32>>, usize)> {
+    let index = open_index(game)?;
+    anyhow::ensure!(index.is_complete()?, "the search index is incomplete");
+    let maps = by_archive(index.files_with_extensions(&[".#map"])?, |_| true);
+    let dictionaries = by_archive(index.files_with_extensions(&[".#dd"])?, |_| true);
+    let wanted = Mutex::new(HashSet::new());
+    let children = Mutex::new(HashMap::<String, HashMap<usize, u32>>::new());
+    let failed = AtomicUsize::new(0);
+    let count = AtomicUsize::new(0);
+    let total: usize = maps.values().chain(dictionaries.values()).map(Vec::len).sum();
+    let done = || {
+        let n = count.fetch_add(1, Ordering::Relaxed) + 1;
+        if n.is_multiple_of(500) && !cancel.load(Ordering::Relaxed) {
+            if let Ok(mut cb) = progress.lock() { cb(format!("Scanning world dependencies: {n}/{total}")); }
+        }
+    };
+    each_file(game, &maps, |rpf, i, _| {
+        if cancel.load(Ordering::Relaxed) { return; }
+        match crate::metadata::from_rpf9(rpf, i) {
+            Ok(xml) => wanted.lock().unwrap().extend(read_map(&xml.text).entries.into_iter().map(|e| e.object.model)),
+            Err(_) => { failed.fetch_add(1, Ordering::Relaxed); }
+        }
+    }, &done);
+    let wanted = wanted.into_inner().unwrap();
+    each_file(game, &dictionaries, |rpf, i, path| {
+        if cancel.load(Ordering::Relaxed) { return; }
+        let names = (|| {
+            let entries = rpf.entries().ok()?;
+            let (system, _) = rpf.resource_parts(&entries[i])?;
+            let start = rpf.read_start(&entries[i], system as usize).ok()?;
+            Some(dictionary(&start))
+        })();
+        if let Some(names) = names {
+            let selected: HashMap<_, _> = names.into_iter().enumerate().filter(|(_, h)| wanted.contains(h)).collect();
+            if !selected.is_empty() { children.lock().unwrap().insert(path, selected); }
+        } else { failed.fetch_add(1, Ordering::Relaxed); }
+    }, &done);
+    Ok((wanted, children.into_inner().unwrap(), failed.load(Ordering::Relaxed)))
+}
