@@ -1156,7 +1156,7 @@ export component AppWindow inherits Window {
     callback show-changes();
     callback language-picked(int);
     callback extract-selected();
-    callback batch-export(bool, bool, bool, bool, string, string);
+    callback batch-export(bool, bool, bool, bool, bool, string, string);
     callback save-png();
     callback model-orbit(length, length);
     callback model-zoom(float);
@@ -1433,6 +1433,7 @@ export component AppWindow inherits Window {
                 padding: 16px;
                 spacing: 8px;
                 Text { text: "Batch asset export"; color: Theme.text; }
+                wo := CheckBox { text: "World-referenced assets only"; checked: true; }
                 bm := CheckBox { text: "Models (GLB + material JSON)"; checked: true; }
                 bt := CheckBox { text: "Textures (DDS)"; checked: true; }
                 bw := CheckBox { text: "World placements (JSON)"; checked: true; }
@@ -1445,7 +1446,7 @@ export component AppWindow inherits Window {
                     text: "Choose folder and export";
                     enabled: bm.checked || bt.checked || bw.checked;
                     clicked => {
-                        root.batch-export(bm.checked, bt.checked, bw.checked, bo.checked, workers.text, limit.text);
+                        root.batch-export(wo.checked, bm.checked, bt.checked, bw.checked, bo.checked, workers.text, limit.text);
                         batch-popup.close();
                     }
                 }
