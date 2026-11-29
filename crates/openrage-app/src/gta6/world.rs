@@ -1003,6 +1003,7 @@ pub fn export_json(game: &Path, out: &Path, limit: Option<usize>, overwrite: boo
     use serde_json::json;
 
     let index = open_index(game)?;
+    anyhow::ensure!(index.is_complete()?, "the search index is incomplete; run openrage index first");
     let mut indexed = index.files_with_extensions(&[".#map"])?;
     indexed.sort_by(|a, b| a.1.cmp(&b.1));
     let selected = indexed.len().min(limit.unwrap_or(usize::MAX));
