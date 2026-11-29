@@ -433,6 +433,9 @@ pub(crate) enum Command {
     },
     /// GTA VI: bulk-export supported models (GLB), texture pools (DDS), and map placements (JSON).
     ExportAssets {
+        /// Export only models referenced by world placements and their textures.
+        #[arg(long)]
+        world_only: bool,
         /// Number of parallel workers (default: automatic).
         #[arg(long, value_parser = clap::value_parser!(usize))]
         threads: Option<usize>,
