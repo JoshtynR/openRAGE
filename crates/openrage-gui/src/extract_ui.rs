@@ -209,3 +209,38 @@ fn extract_message(result: anyhow::Result<openrage_app::extract::ExtractSummary>
 
 #[cfg(test)]
 mod tests;
+
+/// Export engine-ready assets using the same backend as the CLI.
+pub(crate) fn start_batch_export(ui: &AppWindow) {
+    let Some(game) = with_app(|a| a.game_dir.clone()) else {
+        ui.set_status("Select a GTA VI installation first.".into());
+        return;
+    };
+    if !openrage_app::detect::is_gta6_dir(&game) {
+        ui.set_status("Batch asset export currently supports GTA VI only.".into());
+        return;
+    }
+    let cancel = with_app(|a| {
+        a.cancel.store(false, Ordering::Relaxed);
+        Arc::clone(&a.cancel)
+    });
+    set_busy(ui, true, "Choose an asset export folder…".into());
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let Some(out) = rfd::FileDialog::new().set_title("Export GLB, DDS and JSON (resume existing files)").pick_folder() else {
+            let _ = weak.upgrade_in_event_loop(|ui| set_busy(&ui, false, "Export cancelled.".into()));
+            return;
+        };
+        let _ = weak.upgrade_in_event_loop(|ui| set_busy_cancellable(&ui, "Starting asset export…".into()));
+        let result = openrage_app::gta6::export::run_with_progress(
+            &game, &out, openrage_app::gta6::export::Options::default(), &cancel,
+            &mut |msg| { let _ = weak.upgrade_in_event_loop(move |ui| ui.set_status(msg.into())); },
+        );
+        let msg = match result {
+            Ok(()) if cancel.load(Ordering::Relaxed) => "Export cancelled; existing files can be resumed.".to_owned(),
+            Ok(()) => format!("Asset export complete: {}", out.display()),
+            Err(e) => format!("Asset export failed: {e:#}"),
+        };
+        let _ = weak.upgrade_in_event_loop(move |ui| set_busy(&ui, false, msg.into()));
+    });
+}
