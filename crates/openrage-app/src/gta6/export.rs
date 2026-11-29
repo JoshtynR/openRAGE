@@ -247,6 +247,11 @@ fn export_textures(game: &Path, out: &Path, options: Options) -> Result<Value> {
                                 "key": asset, "file": format!("textures/{asset}.dds"),
                                 "status": "written", "pool": path.display().to_string(),
                                 "index": number, "width": texture.width, "height": texture.height,
+                                "source_width": pool.descriptor(number).map(|d| d.width),
+                                "source_height": pool.descriptor(number).map(|d| d.height),
+                                "full_resolution": pool.descriptor(number).is_some_and(|d| {
+                                    texture.width == d.width && texture.height == d.height
+                                }),
                                 "format": texture.format.name(), "mip_count": texture.levels
                             }))?;
                         }
