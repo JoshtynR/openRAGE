@@ -1156,7 +1156,7 @@ export component AppWindow inherits Window {
     callback show-changes();
     callback language-picked(int);
     callback extract-selected();
-    callback batch-export();
+    callback batch-export(bool, bool, bool, bool, string, string);
     callback save-png();
     callback model-orbit(length, length);
     callback model-zoom(float);
@@ -1421,6 +1421,39 @@ export component AppWindow inherits Window {
         }
     }
 
+    batch-popup := PopupWindow {
+        x: 20px;
+        y: 40px;
+        width: 380px;
+        Rectangle {
+            background: Theme.background;
+            border-color: Theme.border;
+            border-width: 1px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                Text { text: "Batch asset export"; color: Theme.text; }
+                bm := CheckBox { text: "Models (GLB + material JSON)"; checked: true; }
+                bt := CheckBox { text: "Textures (DDS)"; checked: true; }
+                bw := CheckBox { text: "World placements (JSON)"; checked: true; }
+                bo := CheckBox { text: "Overwrite existing files"; }
+                Text { text: "Worker count (blank = automatic)"; color: Theme.text; }
+                workers := LineEdit { placeholder-text: "Automatic"; }
+                Text { text: "Limit per category (blank = all)"; color: Theme.text; }
+                limit := LineEdit { placeholder-text: "All"; }
+                Button {
+                    text: "Choose folder and export";
+                    enabled: bm.checked || bt.checked || bw.checked;
+                    clicked => {
+                        root.batch-export(bm.checked, bt.checked, bw.checked, bo.checked, workers.text, limit.text);
+                        batch-popup.close();
+                    }
+                }
+                Button { text: "Close"; clicked => { batch-popup.close(); } }
+            }
+        }
+    }
+
     MenuBar {
         Menu {
             title: @tr("File");
@@ -1442,7 +1475,7 @@ export component AppWindow inherits Window {
                 title: @tr("Export all assets (GLB / DDS / JSON)…");
                 icon: @image-url("icons/menu/export.svg");
                 enabled: !root.busy;
-                activated => { root.batch-export(); }
+                activated => { batch-popup.show(); }
             }
             MenuItem {
                 title: @tr("Export glTF…");
