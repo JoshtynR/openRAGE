@@ -224,7 +224,8 @@ fn export_textures(game: &Path, out: &Path, options: Options, cancel: &AtomicBoo
     let mut seen = HashSet::new();
     let mut selected_keys = HashSet::new();
     let (mut attempted, mut written, mut existing, mut failed) = (0usize, 0usize, 0usize, 0usize);
-    for path in &pools {
+    let started = Instant::now();
+    for (pool_index, path) in pools.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) { break; }
         let pool = match Pool::open(path) {
             Ok(pool) => pool,
@@ -239,13 +240,19 @@ fn export_textures(game: &Path, out: &Path, options: Options, cancel: &AtomicBoo
         };
         for (number, &key) in pool.keys().iter().enumerate() {
             if cancel.load(Ordering::Relaxed) { break; }
-            if attempted.is_multiple_of(100) { progress(format!("Textures: {attempted} attempted — {written} written, {existing} existing, {failed} failed")); }
+
             if key == 0 || seen.contains(&key) { continue; }
             if !selected_keys.contains(&key) && selected_keys.len() >= options.limit.unwrap_or(usize::MAX) {
                 continue;
             }
             selected_keys.insert(key);
             attempted += 1;
+            if attempted.is_multiple_of(100) {
+                let rate = attempted as f64 / started.elapsed().as_secs_f64().max(0.001);
+                let fraction = (pool_index as f64 + number as f64 / pool.keys().len().max(1) as f64) / pools.len().max(1) as f64;
+                let eta = (started.elapsed().as_secs_f64() * (1.0 - fraction) / fraction.max(0.0001)) as u64;
+                progress(format!("Textures: pool {}/{}, {attempted} attempted — {written} written, {existing} existing, {failed} failed — {rate:.1}/s, rough ETA {}m {}s", pool_index + 1, pools.len(), eta / 60, eta % 60));
+            }
             let asset = format!("{key:016x}");
             let file = out.join("textures").join(format!("{asset}.dds"));
             if already_written(&file, options.overwrite) {
