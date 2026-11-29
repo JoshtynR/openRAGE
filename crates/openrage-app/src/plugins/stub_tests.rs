@@ -111,6 +111,19 @@ fn an_action_that_works_on_files_refuses_a_folder() {
 }
 
 #[test]
+fn a_batch_takes_the_files_of_a_folder_in_listing_order_then_its_folders() {
+    let files = Tree(vec![
+        ("data/a.txt", b"a"),
+        ("data/sub/c.txt", b"c"),
+        ("data/z.txt", b"z"),
+        ("data/sub2/e.txt", b"e"),
+        ("data/sub2/d.txt", b"d"),
+    ]);
+    let taken = batch_files(&files, "data", &action(true, &["*"])).unwrap();
+    assert_eq!(taken, ["data/a.txt", "data/z.txt", "data/sub/c.txt", "data/sub2/e.txt", "data/sub2/d.txt"]);
+}
+
+#[test]
 fn extensions_decide_which_files_a_batch_takes() {
     let files = tree();
     let take = |exts: &[&str]| batch_files(&files, "data", &action(true, exts)).unwrap();

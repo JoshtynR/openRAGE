@@ -149,10 +149,19 @@ impl Editor<'_> {
         }
     }
 
+    /// Whether dictionary `d`'s list, as edited so far, still holds its own texture `name`.
+    fn listed(&self, d: usize, name: &str) -> bool {
+        self.lists[d]
+            .as_ref()
+            .is_none_or(|list| list.iter().any(|(n, a)| matches!(a, At::Address(_)) && n.eq_ignore_ascii_case(name)))
+    }
+
     fn set(&mut self, new: &Texture) -> Result<(), ResourceError> {
         let mut found = false;
         for d in 0..self.dicts.len() {
-            let Some(i) = self.parsed[d].textures.iter().position(|t| t.name.eq_ignore_ascii_case(&new.name)) else {
+            let i = self.parsed[d].textures.iter().position(|t| t.name.eq_ignore_ascii_case(&new.name));
+            // A texture removed by an earlier edit is added anew.
+            let Some(i) = i.filter(|_| self.listed(d, &new.name)) else {
                 continue;
             };
             found = true;
@@ -226,9 +235,16 @@ impl Editor<'_> {
             self.lists[0] = Some(self.entries(0));
         }
         if let Some(list) = &mut self.lists[0] {
+            // A texture added by an earlier edit is replaced by this one.
+            let before = list.len();
+            list.retain(|(n, _)| !n.eq_ignore_ascii_case(&new.name));
+            if list.len() < before {
+                self.replaced += 1;
+            } else {
+                self.added += 1;
+            }
             list.push(entry);
         }
-        self.added += 1;
         Ok(())
     }
 

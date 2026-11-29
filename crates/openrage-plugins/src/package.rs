@@ -93,7 +93,9 @@ impl Package {
             .map(|(_, c)| String::from_utf8_lossy(c).into_owned())
             .context("it has no plugin.toml")?;
         let manifest = Manifest::parse(&toml).context("in plugin.toml")?;
-        let wasm = files.iter().find(|(n, _)| n.eq_ignore_ascii_case(&manifest.wasm));
+        // File names use `/` (see above), whatever `plugin.toml` writes.
+        let wasm_name = manifest.wasm.replace('\\', "/");
+        let wasm = files.iter().find(|(n, _)| n.eq_ignore_ascii_case(&wasm_name));
         match wasm {
             None => bail!("it does not contain {}, which plugin.toml names", manifest.wasm),
             Some((_, c)) if !c.starts_with(b"\0asm") => bail!("{} is not WebAssembly", manifest.wasm),

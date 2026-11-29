@@ -101,15 +101,16 @@ fn a_ped_that_an_update_folder_repeats_is_listed_once_with_the_base_game_copy() 
 }
 
 #[test]
-fn an_update_copy_of_a_ped_stays_in_the_list_when_another_ped_sorts_between_the_copies() {
+fn a_ped_is_listed_once_with_its_base_game_copy_when_another_ped_sorts_between_the_copies() {
     let (index, _dir) = index_of(&[
         &format!("{PEDS}/a_m_y_test.ydd"),
         &format!("{PEDS}/cs_hero.ydd"),
         &format!("update/{PEDS}/a_m_y_test.ydd"),
+        &format!("update/{PEDS}/a_m_y_new.ydd"),
     ]);
     assert_eq!(
         ped_models(&index, &profile(&[], false)),
-        [format!("{PEDS}/a_m_y_test.ydd"), format!("{PEDS}/cs_hero.ydd"), format!("update/{PEDS}/a_m_y_test.ydd")]
+        [format!("{PEDS}/a_m_y_test.ydd"), format!("{PEDS}/cs_hero.ydd"), format!("update/{PEDS}/a_m_y_new.ydd")]
     );
 }
 

@@ -610,7 +610,7 @@ impl Meta {
 
     fn enum_string(&self, entry: &Entry, value: i32) -> String {
         let Some(values) = self.enums.get(&entry.key) else { return value.to_string() };
-        if matches!(entry.kind, ty::INT_FLAGS1 | ty::INT_FLAGS2) {
+        if matches!(entry.kind, ty::INT_FLAGS1 | ty::INT_FLAGS2 | ty::SHORT_FLAGS) {
             let set: Vec<String> = values
                 .iter()
                 .filter(|(_, bit)| (0..32).contains(bit) && value & (1 << bit) != 0)
@@ -780,7 +780,7 @@ impl Meta {
             // RDR2's 0x63 flags are a single byte.
             ty::INT_FLAGS1 if self.offset_shift == 20 => i32::from(byte_at(data, at)?),
             ty::INT_ENUM | ty::INT_FLAGS1 | ty::INT_FLAGS2 => u32_at(data, at)? as i32,
-            ty::SHORT_FLAGS => u16_at(data, at)? as i16 as i32,
+            ty::SHORT_FLAGS => i32::from(u16_at(data, at)?),
             _ => return Ok(None),
         };
         Ok(Some(self.enum_string(entry, value)))

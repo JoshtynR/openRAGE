@@ -87,7 +87,7 @@ pub fn rdr2_vpath(game_dir: &Path, rel: &str) -> Option<String> {
 /// `mods/<vpath>` (GTA IV: `update/<vpath>`), or for RDR2 the `lml/replace`
 /// path of a file inside an archive. The path need not exist.
 pub fn overlay_path(game_dir: &Path, vpath: &str) -> Option<PathBuf> {
-    let mods = game_dir.join(folder_name(game_dir));
+    let mods = mods_dir(game_dir).unwrap_or_else(|| game_dir.join(folder_name(game_dir)));
     if is_rdr2(game_dir) {
         let (archive, inner) = rdr2_split(game_dir, vpath)?;
         let rel = rdr2_rel(&archive, &inner);

@@ -330,7 +330,10 @@ impl Sco {
             .unwrap_or_default()
             .into_iter()
             .filter(|i| i.name == "STRING")
-            .map(|i| i.operands.trim_matches('"').to_owned())
+            .map(|i| {
+                let quoted = i.operands.as_str();
+                quoted.strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(quoted).to_owned()
+            })
             .filter(|t| !t.is_empty() && seen.insert(t.clone()))
             .collect()
     }

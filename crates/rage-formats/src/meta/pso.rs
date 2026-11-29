@@ -863,7 +863,11 @@ impl Pso {
         for _ in 0..n {
             let inner = Entry { offset: 0, ..*item };
             let inner_site = Site { level: level + 1, offset: off, depth: site.depth + 1, ..*site };
-            self.array_node(w, &inner_site, &inner, info, "Item")?;
+            if let Err(e) = self.array_node(w, &inner_site, &inner, info, "Item") {
+                // Closed before the error goes up, so the XML stays balanced.
+                w.close(level, ename);
+                return Err(e);
+            }
             off += 16;
         }
         w.close(level, ename);
@@ -1052,7 +1056,11 @@ impl Pso {
                 w.error(level + 1, format!("map offset out of range (count {count})"));
                 break;
             }
-            self.map_pair(w, &pairs, off)?;
+            if let Err(e) = self.map_pair(w, &pairs, off) {
+                // Closed before the error goes up, so the XML stays balanced.
+                w.close(level, ename);
+                return Err(e);
+            }
             off += layout.len;
         }
         w.close(level, ename);

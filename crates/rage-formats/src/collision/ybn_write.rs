@@ -310,7 +310,7 @@ fn build_geometry(mesh: &CollisionMesh, default_material: u8) -> Result<Built, R
                 Some(k) => k as u8,
                 None => {
                     materials.push(m);
-                    materials.len() as u8 - 1
+                    (materials.len() - 1) as u8
                 }
             }
         })

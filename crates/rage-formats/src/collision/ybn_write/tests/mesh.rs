@@ -117,3 +117,23 @@ fn too_many_vertices_are_refused() {
     }
     assert_eq!(err_text(build_geometry(&mesh, 0)), "the collision has more than 32767 vertices");
 }
+
+/// `n` triangles side by side, each of its own material type.
+fn strip_of_materials(n: usize) -> CollisionMesh {
+    let mut mesh = CollisionMesh::default();
+    for i in 0..n {
+        let x = i as f32 * 3.0;
+        mesh.positions.extend([[x, 0.0, 0.0], [x + 2.0, 0.0, 0.0], [x, 2.0, 0.0]]);
+        let at = 3 * i as u32;
+        mesh.indices.extend([at, at + 1, at + 2]);
+        mesh.materials.push(Some(i as u8));
+    }
+    mesh
+}
+
+#[test]
+fn a_mesh_of_every_material_type_is_refused_as_too_many_materials() {
+    // The material count is one byte: 255 types fit, all 256 do not.
+    assert_eq!(build_geometry(&strip_of_materials(255), 0).unwrap().materials.len(), 255);
+    assert_eq!(err_text(build_geometry(&strip_of_materials(256), 0)), "the collision uses more than 255 materials");
+}

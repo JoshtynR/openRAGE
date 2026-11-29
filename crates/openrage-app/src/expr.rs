@@ -64,9 +64,11 @@ impl Program {
             // Streams run one after the other. A jump skips `target`
             // instructions after itself; conditional jumps leave the
             // condition on the stack (both paths pop it).
+            // Targets count the end markers, which are left out.
             let base = ops.len();
+            let kept = kept_before(&s.ops);
             ops.extend(s.ops.iter().enumerate().filter(|(_, o)| !matches!(o, Op::End)).map(|(i, o)| match o {
-                Op::Jump { kind, target } => Op::Jump { kind: *kind, target: base + i + 1 + target },
+                Op::Jump { kind, target } => Op::Jump { kind: *kind, target: base + kept(i + 1 + target) },
                 o => o.clone(),
             }));
         }
@@ -101,6 +103,21 @@ impl Program {
         }
         machine.stack.len()
     }
+}
+
+/// For a place in a stream, where it is once the end markers are left out
+/// (past the end of the stream, as far past the operations that are kept).
+fn kept_before(ops: &[Op]) -> impl Fn(usize) -> usize {
+    let kept: Vec<usize> = ops
+        .iter()
+        .scan(0, |n, o| {
+            let at = *n;
+            *n += usize::from(!matches!(o, Op::End));
+            Some(at)
+        })
+        .collect();
+    let total = ops.iter().filter(|o| !matches!(o, Op::End)).count();
+    move |at| kept.get(at).copied().unwrap_or(total + (at - ops.len().min(at)))
 }
 
 /// What a running program reads and writes besides its own stack.

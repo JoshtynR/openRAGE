@@ -167,9 +167,10 @@ impl Walk<'_> {
         };
         self.b.triangle(material, shape.m, [a, c, d]);
         self.stats.triangles += 1;
-        // A fourth index of 0 that is off the polygon's plane marks a triangle.
+        // A fourth index of 0 that is off the polygon's plane marks a triangle; so does a fourth
+        // corner that repeats the first or third (the second triangle would be degenerate).
         let on_plane = dot(normal, sub(e, a)).abs() < 0.05 * dot(sub(d, a), sub(d, a)).sqrt().max(1.0);
-        if idx[3] != 0 || on_plane {
+        if idx[3] != idx[0] && idx[3] != idx[2] && (idx[3] != 0 || on_plane) {
             self.b.triangle(material, shape.m, [a, d, e]);
             self.stats.triangles += 1;
         }

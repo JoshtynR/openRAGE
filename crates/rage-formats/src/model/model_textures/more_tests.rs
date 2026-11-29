@@ -176,12 +176,25 @@ fn removing_a_texture_that_is_not_there_is_an_error() {
 }
 
 #[test]
-fn a_texture_removed_and_set_again_in_one_edit_stays_out_of_the_lists() {
+fn a_texture_removed_and_set_again_in_one_edit_is_added_back() {
+    // Edits apply in order, as for `.ytd` files: after the removal the set adds the texture anew.
     let edits = [Edit::Remove("beta".into()), Edit::Set(texture("beta", 8, Format::BC1_UNORM, 4))];
     let r = run(Layout::Legacy, &ROOT, &edits).unwrap();
-    assert_eq!((r.replaced, r.added, r.removed), (1, 0, 1));
+    assert_eq!((r.replaced, r.added, r.removed), (0, 1, 1));
     let t = read(&r.file, false);
-    assert_eq!(t.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["alpha"]);
+    assert_eq!(t.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["alpha", "beta"]);
+    assert_eq!((t[1].width, t[1].data[0]), (8, 4));
+}
+
+#[test]
+fn a_texture_added_and_set_again_in_one_edit_is_listed_once() {
+    let edits =
+        [Edit::Set(texture("gamma", 8, Format::BC1_UNORM, 4)), Edit::Set(texture("gamma", 8, Format::BC1_UNORM, 5))];
+    let r = run(Layout::Legacy, &ROOT, &edits).unwrap();
+    assert_eq!((r.replaced, r.added, r.removed), (1, 1, 0));
+    let t = read(&r.file, false);
+    assert_eq!(t.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["alpha", "beta", "gamma"]);
+    assert_eq!(t[2].data[0], 5);
 }
 
 #[test]

@@ -93,6 +93,17 @@ fn jumps_are_relative_to_their_own_stream() {
 }
 
 #[test]
+fn a_jump_counts_the_end_markers_it_skips_but_lands_on_the_same_operation() {
+    let rig = Rig::new(&[10]);
+    let stream = vec![Op::End, jump(0x2B, 2), p(2.0), Op::End, p(3.0), p(4.0)];
+    let program = rig.program(Vec::new(), 0, vec![stream]);
+    assert_eq!(program.ops, [jump(0x2B, 2), p(2.0), p(3.0), p(4.0)], "the jump skips p(2.0) and the End");
+    assert_eq!(value(vec![Op::End, jump(0x2B, 2), p(2.0), Op::End, p(3.0)]), ([3.0; 4], 0));
+    let past = rig.program(Vec::new(), 0, vec![vec![jump(0x2B, 5), Op::End, p(2.0)], vec![p(3.0)]]);
+    assert_eq!(past.ops[0], jump(0x2B, 5), "the End before the end of its stream is not counted");
+}
+
+#[test]
 fn end_markers_are_left_out_of_the_program() {
     let rig = Rig::new(&[10]);
     let program = rig.program(Vec::new(), 0, vec![vec![p(1.0), Op::End], vec![p(2.0), Op::End]]);

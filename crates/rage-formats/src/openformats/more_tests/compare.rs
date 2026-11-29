@@ -183,7 +183,7 @@ fn the_number_of_embedded_textures_is_compared() {
 #[test]
 fn an_embedded_texture_that_differs_is_named() {
     let msg = difference_after(|b| b.textures[0].texture.data[0] ^= 1);
-    assert_eq!(msg, "texture Prop_Thing_D differs after reading back: 8 bytes of pixels instead of 8");
+    assert_eq!(msg, "texture Prop_Thing_D differs after reading back: pixels differ, first at byte 0 of 8");
 }
 
 fn texture() -> Texture {
@@ -227,4 +227,5 @@ fn each_kind_of_texture_difference_has_its_message() {
     assert_eq!(texture_message(|t| t.dimension = Dimension::Cube), format!("{head}Cube instead of Texture2D"));
     assert_eq!(texture_message(|t| t.usage = 22), format!("{head}usage 22 instead of 20"));
     assert_eq!(texture_message(|t| t.data = vec![1; 15]), format!("{head}15 bytes of pixels instead of 16"));
+    assert_eq!(texture_message(|t| t.data[5] = 2), format!("{head}pixels differ, first at byte 5 of 16"));
 }

@@ -560,12 +560,12 @@ fn batch_files(files: &dyn GameFiles, root: &str, action: &Action) -> Result<Vec
     let mut out = Vec::new();
     let mut stack = vec![root.trim_end_matches('/').to_owned()];
     while let Some(dir) = stack.pop() {
-        let mut entries = files.list(&dir)?;
-        entries.reverse();
-        for e in entries {
+        // Files in listing order, then the folders, the first one first.
+        let mut folders = Vec::new();
+        for e in files.list(&dir)? {
             let path = if dir.is_empty() { e.name.clone() } else { format!("{dir}/{}", e.name) };
             if e.is_dir {
-                stack.push(path);
+                folders.push(path);
             } else if openrage_plugins::manifest::matches(&action.extensions, &e.name, true) {
                 out.push(path);
                 if out.len() > MAX_BATCH {
@@ -573,6 +573,7 @@ fn batch_files(files: &dyn GameFiles, root: &str, action: &Action) -> Result<Vec
                 }
             }
         }
+        stack.extend(folders.into_iter().rev());
     }
     Ok(out)
 }

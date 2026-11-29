@@ -96,9 +96,9 @@ fn enums_and_flags_are_written_as_names() {
     put(&mut d, 4, &99i32.to_le_bytes());
     put(&mut d, 8, &5i32.to_le_bytes());
     put(&mut d, 12, &5i32.to_le_bytes());
-    put(&mut d, 16, &2u16.to_le_bytes());
+    put(&mut d, 16, &0x8006u16.to_le_bytes());
     put(&mut d, 20, &0i32.to_le_bytes());
-    // 0x64 (short flags) is not in the flags branch of `enum_string`: the value 2 is looked up as a plain enum value.
+    // 0x64 (short flags) are bits like the other flags, and only sixteen of them.
     let mut m = single(
         vec![
             entry("te1", 0, ty::INT_ENUM, nm("EnumA")),
@@ -111,7 +111,10 @@ fn enums_and_flags_are_written_as_names() {
         d,
     );
     m.enums.insert(nm("EnumA"), vec![(nm("ValA"), 1), (nm("ValB"), 2)]);
-    m.enums.insert(nm("EnumF"), vec![(nm("FlA"), 0), (nm("FlB"), 1), (nm("FlC"), 2), (nm("FlHigh"), 40)]);
+    m.enums.insert(
+        nm("EnumF"),
+        vec![(nm("FlA"), 0), (nm("FlB"), 1), (nm("FlC"), 2), (nm("Fl15"), 15), (nm("Fl20"), 20), (nm("FlHigh"), 40)],
+    );
     assert_eq!(
         m.to_xml().0,
         lines(&[
@@ -120,7 +123,7 @@ fn enums_and_flags_are_written_as_names() {
             " <te2>99</te2>",
             " <tfl>FlA, FlC</tfl>",
             " <tnokey>5</tnokey>",
-            " <tsfl>FlC</tsfl>",
+            " <tsfl>FlB, FlC, Fl15</tsfl>",
             " <tzero />",
             "</TS>",
         ])

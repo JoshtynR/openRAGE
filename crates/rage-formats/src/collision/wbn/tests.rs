@@ -203,8 +203,22 @@ fn a_polygon_naming_a_missing_vertex_is_left_out() {
     let verts = [[0, 0, 0], [4, 0, 0], [4, 4, 0]];
     let polys = [polygon(0, [0, 1, 2, 3]), polygon(0, [0, 1, 2, 2])];
     let res = file_with(|d, b| polyhedron(d, b, kind::GEOMETRY, &verts, &polys, &[1]));
-    let (_, stats) = parse_wbn(&res).unwrap();
-    assert_eq!(stats.triangles, 2, "only the second polygon counts, as two triangles");
+    let (d, stats) = parse_wbn(&res).unwrap();
+    assert_eq!(
+        stats.triangles, 1,
+        "only the second polygon counts, as one triangle: its fourth corner repeats the third"
+    );
+    assert_eq!(d.triangle_count(), 1);
+}
+
+#[test]
+fn a_triangle_whose_first_index_is_zero_counts_once() {
+    // The fourth index 0 marks a triangle; it is the first corner again, so it lies on the plane.
+    let verts = [[0, 0, 0], [4, 0, 0], [4, 4, 0]];
+    let polys = [polygon(0, [0, 1, 2, 0])];
+    let res = file_with(|d, b| polyhedron(d, b, kind::GEOMETRY, &verts, &polys, &[1]));
+    let (d, stats) = parse_wbn(&res).unwrap();
+    assert_eq!((stats.triangles, d.triangle_count()), (1, 1));
 }
 
 #[test]
