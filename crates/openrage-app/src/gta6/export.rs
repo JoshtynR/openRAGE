@@ -101,14 +101,21 @@ fn materials(model: &LoadedModel, source: &str, asset: &str) -> Value {
     })
 }
 
-fn one_model(out: &Path, source: &str, suffix: &str, model: &LoadedModel, overwrite: bool) -> Result<Value> {
+fn archetype_hash(name: &str) -> u32 {
+    name.strip_prefix("hash_")
+        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+        .unwrap_or_else(|| rage_core::hash::joaat(name))
+}
+
+fn one_model(
+    out: &Path, source: &str, suffix: &str, model_name: &str, model: &LoadedModel, overwrite: bool,
+) -> Result<Value> {
     let asset = source_id(&format!("{source}#{suffix}"));
     let glb_path = out.join("models").join(format!("{asset}.glb"));
     let mat_path = out.join("materials").join(format!("{asset}.json"));
     let resume = already_written(&glb_path, overwrite);
     if !resume {
-        let name = if suffix.is_empty() { source.rsplit('/').next().unwrap_or("model") } else { suffix };
-        let glb = models::to_glb(model, name, &model.default_look())
+        let glb = models::to_glb(model, model_name, &model.default_look())
             .context("model contains no exportable geometry")?;
         binary_file(&glb_path, &glb)?;
     }
@@ -117,6 +124,7 @@ fn one_model(out: &Path, source: &str, suffix: &str, model: &LoadedModel, overwr
     }
     Ok(json!({
         "source": source, "member": suffix, "asset": asset,
+        "model_name": model_name, "model_hash": format!("{:08x}", archetype_hash(model_name)),
         "glb": format!("models/{asset}.glb"),
         "material": format!("materials/{asset}.json"),
         "status": if resume { "existing" } else { "written" }
@@ -146,12 +154,14 @@ fn export_models(game: &Path, out: &Path, options: Options) -> Result<Value> {
                 for (i, (name, drawable)) in drawables.into_iter().enumerate() {
                     let suffix = format!("{i:04}_{name}");
                     let member = LoadedModel::from_drawables(vec![(name, drawable)]);
-                    outputs.push(one_model(out, &source, &suffix, &member, options.overwrite)?);
+                    outputs.push(one_model(out, &source, &suffix, &member.drawables[0].0, &member, options.overwrite)?);
                 }
                 Ok(outputs)
             } else {
                 let model = models::load(game, None, &source)?;
-                Ok(vec![one_model(out, &source, "", &model, options.overwrite)?])
+                let filename = source.rsplit('/').next().unwrap_or(&source);
+                let stem = filename.rsplit_once('.').map_or(filename, |(stem, _)| stem);
+                Ok(vec![one_model(out, &source, "", stem, &model, options.overwrite)?])
             }
         })();
         match result {
@@ -180,8 +190,9 @@ fn export_textures(game: &Path, out: &Path, options: Options) -> Result<Value> {
     pools.sort();
     let mut log = manifest(out, "textures")?;
     let mut seen = HashSet::new();
+    let mut selected_keys = HashSet::new();
     let (mut attempted, mut written, mut existing, mut failed) = (0usize, 0usize, 0usize, 0usize);
-    'pools: for path in &pools {
+    for path in &pools {
         let pool = match Pool::open(path) {
             Ok(pool) => pool,
             Err(error) => {
@@ -195,7 +206,10 @@ fn export_textures(game: &Path, out: &Path, options: Options) -> Result<Value> {
         };
         for (number, &key) in pool.keys().iter().enumerate() {
             if key == 0 || seen.contains(&key) { continue; }
-            if attempted >= options.limit.unwrap_or(usize::MAX) { break 'pools; }
+            if !selected_keys.contains(&key) && selected_keys.len() >= options.limit.unwrap_or(usize::MAX) {
+                continue;
+            }
+            selected_keys.insert(key);
             attempted += 1;
             let asset = format!("{key:016x}");
             let file = out.join("textures").join(format!("{asset}.dds"));
@@ -246,7 +260,7 @@ fn export_textures(game: &Path, out: &Path, options: Options) -> Result<Value> {
     }
     log.flush()?;
     Ok(json!({
-        "pools_found": pools.len(), "unique_attempts": attempted,
+        "pools_found": pools.len(), "unique_keys_selected": selected_keys.len(), "decode_attempts": attempted,
         "written": written, "existing": existing, "failed_attempts": failed
     }))
 }
@@ -281,4 +295,25 @@ pub fn run(game: &Path, out: &Path, options: Options) -> Result<()> {
     json_file(&out.join("manifests").join("summary.json"), &report)?;
     eprintln!("Export complete: {}", out.join("manifests/summary.json").display());
     Ok(())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_ids_are_stable_and_path_sensitive() {
+        let a = "packs.rpf/a.rpf/building.#dr";
+        let b = "packs.rpf/b.rpf/building.#dr";
+        assert_eq!(source_id(a), source_id(a));
+        assert_ne!(source_id(a), source_id(b));
+        assert_eq!(source_id(a).len(), 24);
+    }
+
+    #[test]
+    fn model_hash_supports_named_and_hashed_archetypes() {
+        assert_eq!(archetype_hash("building"), rage_core::hash::joaat("building"));
+        assert_eq!(archetype_hash("hash_1234abcd"), 0x1234_abcd);
+    }
 }
