@@ -431,6 +431,27 @@ pub(crate) enum Command {
         #[arg(long = "remove", value_name = "NAME")]
         removes: Vec<String>,
     },
+    /// GTA VI: bulk-export supported models (GLB), texture pools (DDS), and map placements (JSON).
+    ExportAssets {
+        /// Destination folder outside the game installation.
+        #[arg(short = 'o', long)]
+        out: PathBuf,
+        /// For a quick test, limit source model files, unique texture keys, and map files per category.
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Replace existing converted assets; by default nonempty files are reused.
+        #[arg(long)]
+        overwrite: bool,
+        /// Exclude models from this run.
+        #[arg(long)]
+        skip_models: bool,
+        /// Exclude textures from this run.
+        #[arg(long)]
+        skip_textures: bool,
+        /// Exclude map placements from this run.
+        #[arg(long)]
+        skip_world: bool,
+    },
     /// Build or update the search index (only changed archives are re-read).
     Index,
     /// Search the index: names, hashes (`0xB779A091`, decimal) and file contents.
