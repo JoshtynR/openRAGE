@@ -349,6 +349,8 @@ fn wire_list(ui: &AppWindow) {
     ui.on_show_changes(move || with_ui(&w, |ui| navigate(ui, browser::CHANGES_PATH, true)));
     let w = ui.as_weak();
     ui.on_extract_selected(move || with_ui(&w, start_extract));
+    let w = ui.as_weak();
+    ui.on_batch_export(move || with_ui(&w, start_batch_export));
 }
 
 /// The model preview: camera, suggestions, export and the viewer window.
