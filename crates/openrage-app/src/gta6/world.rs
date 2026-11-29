@@ -994,3 +994,109 @@ mod tests {
         assert_eq!(cut(50.0, &[10, 20, 21, 30]), (vec![21, 30], 0));
     }
 }
+
+
+/// Write every indexed GTA VI map file as an individual JSON placement list.
+/// Locations, archetype hashes, per-instance scale/rotation, and LOD parent
+/// references are retained; the meshes are exported separately.
+pub fn export_json(game: &Path, out: &Path, limit: Option<usize>, overwrite: bool) -> Result<serde_json::Value> {
+    export_json_controlled(game, out, limit, overwrite, &std::sync::atomic::AtomicBool::new(false), &Mutex::new(&mut (|_: String| {}) as &mut (dyn FnMut(String) + Send)))
+}
+
+pub fn export_json_controlled(game: &Path, out: &Path, limit: Option<usize>, overwrite: bool, cancel: &std::sync::atomic::AtomicBool, progress: &Mutex<&mut (dyn FnMut(String) + Send)>) -> Result<serde_json::Value> {
+    use serde_json::json;
+    let started = std::time::Instant::now();
+    let index = open_index(game)?;
+    anyhow::ensure!(index.is_complete()?, "the search index is incomplete; run openrage index first");
+    let mut indexed = index.files_with_extensions(&[".#map"])?;
+    indexed.sort_by(|a, b| a.1.cmp(&b.1));
+    let selected = indexed.len().min(limit.unwrap_or(usize::MAX));
+    indexed.truncate(selected);
+
+    std::fs::create_dir_all(out.join("maps"))?;
+    let archives = by_archive(indexed, |_| true);
+    let found = AtomicUsize::new(0);
+    let written = AtomicUsize::new(0);
+    let existing = AtomicUsize::new(0);
+    let failures = AtomicUsize::new(0);
+    let examples = Mutex::new(Vec::<serde_json::Value>::new());
+
+    each_file(
+        game,
+        &archives,
+        |rpf, entry, source| {
+            if cancel.load(Ordering::Relaxed) { return; }
+            let count = found.fetch_add(1, Ordering::Relaxed) + 1;
+            if count.is_multiple_of(100) {
+                let rate = count as f64 / started.elapsed().as_secs_f64().max(0.001);
+                let eta = (selected.saturating_sub(count) as f64 / rate.max(0.001)) as u64;
+                if let Ok(mut callback) = progress.lock() { callback(format!("World: {count}/{selected} maps — {rate:.1}/s, ETA {}m {}s", eta / 60, eta % 60)); }
+            }
+            let asset = super::export::source_id(&source);
+            let target = out.join("maps").join(format!("{asset}.json"));
+
+            if !overwrite && std::fs::metadata(&target).is_ok_and(|m| m.len() > 0) {
+                existing.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+
+            let result: Result<()> = (|| {
+                let xml = crate::metadata::from_rpf9(rpf, entry)?;
+                let map = read_map(&xml.text);
+                let objects: Vec<_> = map.entries.into_iter().enumerate().map(|(index, e)| {
+                    json!({
+                        "index": index,
+                        "model_hash": format!("{:08x}", e.object.model),
+                        "position": e.object.position,
+                        "rotation_xyzw": e.object.rotation,
+                        "scale_xy_z": e.object.scale,
+                        "lod_level": e.level,
+                        "child_lod_distance": e.reach,
+                        "parent": e.parent.map(|(map, object)| json!({
+                            "map_hash": format!("{map:08x}"),
+                            "object_index": object
+                        }))
+                    })
+                }).collect();
+                let document = json!({
+                    "source": source,
+                    "map_hash": format!("{:08x}", map.name),
+                    "extent": map.extent,
+                    "object_count": objects.len(),
+                    "objects": objects
+                });
+                super::export::json_file(&target, &document)?;
+                Ok(())
+            })();
+
+            match result {
+                Ok(()) => { written.fetch_add(1, Ordering::Relaxed); }
+                Err(error) => {
+                    failures.fetch_add(1, Ordering::Relaxed);
+                    let mut sample = examples.lock().unwrap_or_else(|e| e.into_inner());
+                    if sample.len() < 200 {
+                        sample.push(json!({ "source": source, "error": error.to_string() }));
+                    }
+                }
+            }
+
+            if count.is_multiple_of(1000) {
+                eprintln!("World maps: processed {count}/{selected}");
+            }
+        },
+        &|| {},
+    );
+
+    let report = json!({
+        "cancelled": cancel.load(Ordering::Relaxed),
+        "source_maps_selected": selected,
+        "resolved": found.load(Ordering::Relaxed),
+        "written": written.load(Ordering::Relaxed),
+        "existing": existing.load(Ordering::Relaxed),
+        "decode_or_write_failures": failures.load(Ordering::Relaxed),
+        "unresolved": selected.saturating_sub(found.load(Ordering::Relaxed)),
+        "error_examples": examples.into_inner().unwrap_or_else(|e| e.into_inner())
+    });
+    super::export::json_file(&out.join("index.json"), &report)?;
+    Ok(report)
+}
