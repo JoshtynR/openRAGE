@@ -211,7 +211,7 @@ fn extract_message(result: anyhow::Result<openrage_app::extract::ExtractSummary>
 mod tests;
 
 /// Export engine-ready assets using the same backend as the CLI.
-pub(crate) fn start_batch_export(ui: &AppWindow, models: bool, textures: bool, world: bool, overwrite: bool, threads: &str, limit: &str) {
+pub(crate) fn start_batch_export(ui: &AppWindow, world_only: bool, models: bool, textures: bool, world: bool, overwrite: bool, threads: &str, limit: &str) {
     let parse = |s: &str| -> Result<Option<usize>, ()> {
         if s.trim().is_empty() { return Ok(None); }
         s.trim().parse::<usize>().ok().filter(|n| *n > 0).map(Some).ok_or(())
@@ -221,7 +221,7 @@ pub(crate) fn start_batch_export(ui: &AppWindow, models: bool, textures: bool, w
         return;
     };
     let options = openrage_app::gta6::export::Options {
-        threads, limit, overwrite, skip_models: !models, skip_textures: !textures, skip_world: !world,
+        world_only, threads, limit, overwrite, skip_models: !models, skip_textures: !textures, skip_world: !world,
     };
     let Some(game) = with_app(|a| a.game_dir.clone()) else {
         ui.set_status("Select a GTA VI installation first.".into());
