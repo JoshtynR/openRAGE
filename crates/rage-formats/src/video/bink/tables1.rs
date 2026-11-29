@@ -399,3 +399,47 @@ pub static INTER_QUANT: [[i32; 64]; 16] = [
         0x0F7FCF, 0x282F0E, 0x1F927D, 0x16C2FF, 0x127AD9, 0x168D83, 0x0B7F50, 0x0CBAAA, 0x06E86E,
     ],
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scan_order_visits_every_coefficient_once() {
+        let mut seen = [false; 64];
+        SCAN.iter().for_each(|&i| seen[usize::from(i)] = true);
+        assert!(seen.iter().all(|&s| s));
+        assert_eq!(SCAN[0], 0);
+    }
+
+    #[test]
+    fn every_tree_is_a_prefix_free_code_that_fits_its_lengths() {
+        for t in 0..16 {
+            for i in 0..16 {
+                let (code, len) = (TREE_BITS[t][i], TREE_LENS[t][i]);
+                assert!((1..=8).contains(&len), "tree {t} symbol {i}");
+                assert!(u32::from(code) < 1 << len, "tree {t} symbol {i}");
+                for j in (0..16).filter(|&j| j != i) {
+                    let (other, other_len) = (TREE_BITS[t][j], TREE_LENS[t][j]);
+                    let shared = len.min(other_len);
+                    let mask = (1u16 << shared) - 1;
+                    assert!(u16::from(code) & mask != u16::from(other) & mask, "tree {t}: {i} and {j} share a prefix");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_quantiser_tables_hold_positive_steps() {
+        for table in [&INTRA_QUANT, &INTER_QUANT] {
+            assert!(table.iter().flatten().all(|&q| q > 0));
+        }
+        assert!(INTRA_QUANT.iter().all(|row| row[0] > 0));
+    }
+
+    #[test]
+    fn the_patterns_only_name_pixels_of_a_block_of_sixty_four() {
+        assert_eq!(PATTERNS.len(), 16);
+        assert!(PATTERNS.iter().all(|p| p.iter().all(|&v| v < 64)));
+    }
+}

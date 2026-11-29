@@ -391,3 +391,6 @@ mod tests {
         assert!(parse(&d, None).is_err());
     }
 }
+
+#[cfg(test)]
+mod more_tests;

@@ -419,3 +419,6 @@ mod tests {
         assert_eq!(f(76, 85, 255, None), [254, 0, 0, 255]);
     }
 }
+
+#[cfg(test)]
+mod more_tests;

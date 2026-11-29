@@ -571,3 +571,6 @@ mod tests {
         assert_eq!(strip_fx("muz"), "muz");
     }
 }
+
+#[cfg(test)]
+mod more_tests;

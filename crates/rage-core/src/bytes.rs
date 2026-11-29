@@ -184,6 +184,79 @@ mod tests {
     }
 
     #[test]
+    fn every_integer_width_reads_little_endian() {
+        let d = [0x01u8, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08];
+        assert_eq!(d.u8_at(7), Some(8));
+        assert_eq!(d.u16_at(1), Some(0x0302));
+        assert_eq!(d.u64_at(0), Some(0x0807_0605_0403_0201));
+        assert_eq!(d.u64_at(1), None);
+        assert_eq!([0xFEu8, 0xFF].i16_at(0), Some(-2));
+        assert_eq!([0xFEu8, 0xFF, 0xFF, 0xFF].i32_at(0), Some(-2));
+        assert_eq!(1.5f32.to_le_bytes().f32_at(0), Some(1.5));
+        assert_eq!([0x00u8, 0x3C].f16_at(0), Some(1.0));
+        assert_eq!([0x00u8].f16_at(0), None);
+        assert_eq!(d.i16_at(7), None);
+        assert_eq!(d.f32_at(5), None);
+    }
+
+    #[test]
+    fn big_endian_reads() {
+        let d = [0x01u8, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08];
+        assert_eq!(d.u16_be_at(0), Some(0x0102));
+        assert_eq!(d.u32_be_at(4), Some(0x0506_0708));
+        assert_eq!(d.u64_be_at(0), Some(0x0102_0304_0506_0708));
+        assert_eq!(1.5f32.to_be_bytes().f32_be_at(0), Some(1.5));
+        assert_eq!(d.u64_be_at(1), None);
+        assert_eq!(d.u16_be_at(7), None);
+        assert_eq!(d.f32_be_at(5), None);
+        assert_eq!(d.u32_be_at(usize::MAX), None);
+    }
+
+    #[test]
+    fn a_cursor_reads_each_type_in_turn() {
+        let mut bytes = vec![7u8];
+        bytes.extend(0x1234u16.to_le_bytes());
+        bytes.extend(0xAABB_CCDDu32.to_le_bytes());
+        bytes.extend(0x0102_0304_0506_0708u64.to_le_bytes());
+        bytes.extend((-5i32).to_le_bytes());
+        bytes.extend(2.5f32.to_le_bytes());
+        let mut c = Cursor::new(&bytes);
+        assert_eq!(c.u8(), Some(7));
+        assert_eq!(c.u16(), Some(0x1234));
+        assert_eq!(c.u32(), Some(0xAABB_CCDD));
+        assert_eq!(c.u64(), Some(0x0102_0304_0506_0708));
+        assert_eq!(c.i32(), Some(-5));
+        assert_eq!(c.f32(), Some(2.5));
+        assert_eq!(c.remaining(), 0);
+        assert_eq!(c.f32(), None);
+    }
+
+    #[test]
+    fn a_cursor_can_start_seek_and_skip() {
+        let d = [1u8, 2, 3, 4, 5, 6];
+        let mut c = Cursor::at(&d, 2);
+        assert_eq!(c.pos(), 2);
+        assert_eq!(c.bytes(2), Some(&d[2..4]));
+        assert_eq!(c.skip(1), Some(()));
+        assert_eq!(c.pos(), 5);
+        assert_eq!(c.skip(2), None);
+        assert_eq!(c.pos(), 5);
+        c.seek(0);
+        assert_eq!(c.array::<3>(), Some([1, 2, 3]));
+        assert_eq!(c.array::<4>(), None);
+        assert_eq!(c.bytes(usize::MAX), None);
+    }
+
+    #[test]
+    fn a_cursor_past_the_end_has_nothing_remaining() {
+        let d = [1u8, 2];
+        let mut c = Cursor::at(&d, 10);
+        assert_eq!(c.remaining(), 0);
+        assert_eq!(c.u8(), None);
+        assert_eq!(c.bytes(0), None);
+    }
+
+    #[test]
     fn half_floats() {
         assert_eq!(f16_to_f32(0x3C00), 1.0);
         assert_eq!(f16_to_f32(0xC000), -2.0);
@@ -192,5 +265,9 @@ mod tests {
         assert_eq!(f16_to_f32(0x7C00), f32::INFINITY);
         assert_eq!(f16_to_f32(0xFC00), f32::NEG_INFINITY);
         assert!(f16_to_f32(0x7E00).is_nan());
+        assert_eq!(f16_to_f32(0x0000), 0.0);
+        assert!(f16_to_f32(0x8000).is_sign_negative());
+        assert_eq!(f16_to_f32(0x7BFF), 65504.0);
+        assert_eq!(f16_to_f32(0x0400), 2f32.powi(-14));
     }
 }

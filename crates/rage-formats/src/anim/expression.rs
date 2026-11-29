@@ -507,3 +507,6 @@ mod tests {
         assert_eq!(axis.eval(1.0), 1.5);
     }
 }
+
+#[cfg(test)]
+mod more_tests;

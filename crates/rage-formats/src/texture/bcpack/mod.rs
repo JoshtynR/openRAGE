@@ -350,3 +350,6 @@ mod tests {
         assert!(reads_mode(5) && !reads_mode(6) && !reads_mode(0) && !reads_mode(8));
     }
 }
+
+#[cfg(test)]
+mod more_tests;

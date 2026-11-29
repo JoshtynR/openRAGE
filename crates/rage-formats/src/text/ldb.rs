@@ -134,4 +134,59 @@ mod tests {
         res.system[0x18..0x1C].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(parse(&res).is_err());
     }
+
+    fn rejects(res: &Resource, needle: &str) {
+        match parse(res) {
+            Err(ResourceError::Format(m)) => assert!(m.contains(needle), "{m}"),
+            other => panic!("expected a format error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_empty_table_has_no_entries() {
+        assert!(parse(&table(&[], 4)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_zero_length_value_is_an_empty_string() {
+        let mut res = table(&[(7, "a")], 1);
+        res.system[0x58..0x5C].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(parse(&res).unwrap(), [Entry { hash: 7, text: String::new() }]);
+    }
+
+    #[test]
+    fn a_string_without_terminator_is_kept_whole() {
+        let mut res = table(&[(7, "ab")], 1);
+        res.system[0x58..0x5C].copy_from_slice(&2u32.to_le_bytes());
+        assert_eq!(parse(&res).unwrap()[0].text, "ab");
+    }
+
+    #[test]
+    fn a_string_pointing_outside_the_resource_is_an_error() {
+        let mut res = table(&[(7, "a")], 1);
+        res.system[0x50..0x58].copy_from_slice(&(BASE + 0x9000).to_le_bytes());
+        assert!(parse(&res).is_err());
+    }
+
+    #[test]
+    fn a_count_mismatch_names_both_numbers() {
+        let mut res = table(&[(1, "a"), (2, "b")], 2);
+        res.system[0x20] = 3;
+        rejects(&res, "2 entries found, the header names 3");
+        res.system[0x20] = 1;
+        rejects(&res, "more than the 1 entries");
+    }
+
+    #[test]
+    fn implausible_sizes_name_both_numbers() {
+        let mut res = table(&[], 1);
+        res.system[0x20..0x24].copy_from_slice(&u32::MAX.to_le_bytes());
+        rejects(&res, "1 slots / 4294967295 entries do not fit");
+    }
+
+    #[test]
+    fn a_resource_without_a_root_is_an_error() {
+        let res = Resource { version: 1, system: Vec::new(), graphics: Vec::new() };
+        assert!(parse(&res).is_err());
+    }
 }

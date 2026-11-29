@@ -1265,3 +1265,6 @@ mod tests {
         assert!((q[1] - 0.6).abs() < 1e-6 && (q[3] - 0.8).abs() < 1e-6, "{q:?}");
     }
 }
+
+#[cfg(test)]
+mod more_tests;

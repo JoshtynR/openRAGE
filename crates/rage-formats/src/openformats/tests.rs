@@ -5,12 +5,12 @@ use rage_resource::{Resource, ResourceError};
 use super::*;
 use crate::texture::{Dimension, Format};
 
-fn files_source(files: &[ExportedFile]) -> impl Fn(&str) -> Result<Vec<u8>, ResourceError> + '_ {
+pub(super) fn files_source(files: &[ExportedFile]) -> impl Fn(&str) -> Result<Vec<u8>, ResourceError> + '_ {
     let map: HashMap<&str, &[u8]> = files.iter().map(|f| (f.path.as_str(), f.data.as_slice())).collect();
     move |p: &str| map.get(p).map(|d| d.to_vec()).ok_or_else(|| ResourceError::Format(format!("no file {p}")))
 }
 
-fn text_of<'a>(files: &'a [ExportedFile], path: &str) -> &'a str {
+pub(super) fn text_of<'a>(files: &'a [ExportedFile], path: &str) -> &'a str {
     let f = files.iter().find(|f| f.path == path).unwrap_or_else(|| panic!("{path} not written"));
     std::str::from_utf8(&f.data).unwrap()
 }
@@ -59,7 +59,7 @@ fn blocks_and_errors() {
 /// A drawable with everything the format has: two detail levels, a fixed and
 /// a skinned model, a skeleton whose bones are not in tree order, shader
 /// parameters and an embedded texture.
-fn sample() -> OfDrawable {
+pub(super) fn sample() -> OfDrawable {
     let tri = |shader: u16, decl: VertexDecl, n: usize| {
         let mut attributes = Vec::new();
         for (k, _) in decl.components() {

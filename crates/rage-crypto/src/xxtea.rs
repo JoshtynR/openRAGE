@@ -103,6 +103,51 @@ mod tests {
     }
 
     #[test]
+    fn buffers_under_two_words_are_untouched() {
+        let key = [1u8; 16];
+        for len in [0usize, 3, 7] {
+            let mut data = vec![0xEEu8; len];
+            encrypt(&mut data, &key);
+            assert_eq!(data, vec![0xEEu8; len]);
+            decrypt(&mut data, &key);
+            assert_eq!(data, vec![0xEEu8; len]);
+        }
+    }
+
+    #[test]
+    fn another_key_gives_another_ciphertext() {
+        let mut a = [5u8; 16];
+        let mut b = [5u8; 16];
+        encrypt(&mut a, &[1; 16]);
+        encrypt(&mut b, &[2; 16]);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn rockstars_variant_differs_from_the_standard_one() {
+        let mut rage = [9u8; 16];
+        let mut standard = [9u8; 16];
+        encrypt(&mut rage, &[3; 16]);
+        encrypt_with(&mut standard, &[3; 16], 0);
+        assert_ne!(rage, standard);
+    }
+
+    #[test]
+    fn decrypting_with_the_wrong_key_does_not_restore_the_data() {
+        let original = [0x42u8; 24];
+        let mut data = original;
+        encrypt(&mut data, &[1; 16]);
+        decrypt(&mut data, &[2; 16]);
+        assert_ne!(data, original);
+    }
+
+    #[test]
+    fn key_words_are_little_endian() {
+        let key: [u8; 16] = std::array::from_fn(|i| i as u8);
+        assert_eq!(key_words(&key), [0x0302_0100, 0x0706_0504, 0x0b0a_0908, 0x0f0e_0d0c]);
+    }
+
+    #[test]
     fn reference_vector() {
         // Well-known XXTEA vector (standard variant): key all zero, two zero words.
         let mut data = [0u8; 8];

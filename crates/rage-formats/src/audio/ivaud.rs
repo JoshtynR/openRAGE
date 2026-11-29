@@ -298,4 +298,216 @@ mod tests {
         assert_eq!(&pcm.samples[..2], &[11, 0]);
         assert_eq!(pcm.samples[7], 0, "channel 1 has three samples; the fourth frame is padded");
     }
+
+    fn put(d: &mut [u8], at: usize, v: u32) {
+        d[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
+
+    /// One channel of a built stream: its codec data and sample count in each block.
+    struct Chan {
+        count: u32,
+        data: Vec<u8>,
+    }
+
+    /// A stream with `blocks[b][c]` as channel `c` of block `b` (each block its header plus `0x2000` bytes).
+    fn built(codec: u32, samples: u32, blocks: &[Vec<Chan>]) -> Vec<u8> {
+        let n = blocks[0].len();
+        let header = if n > 3 { 0x1000 } else { 0x800 };
+        let size = header + 0x2000;
+        let start = 0x200;
+        let mut d = vec![0u8; start + size * blocks.len()];
+        put(&mut d, 0x00, 0x30);
+        put(&mut d, 0x08, blocks.len() as u32);
+        put(&mut d, 0x0C, size as u32);
+        put(&mut d, 0x14, 0x30);
+        put(&mut d, 0x24, n as u32);
+        put(&mut d, 0x2C, start as u32);
+        for c in 0..n {
+            put(&mut d, 0x30 + c * 0x10, (c * 0x20) as u32);
+            put(&mut d, 0x30 + c * 0x10 + 0x08, 0x100 + c as u32);
+            let info = 0x30 + n * 0x10 + c * 0x20;
+            put(&mut d, info + 0x10, samples);
+            put(&mut d, info + 0x18, 22050);
+            put(&mut d, info + 0x1C, codec);
+        }
+        for (b, chans) in blocks.iter().enumerate() {
+            let at = start + b * size;
+            put(&mut d, at, 0x18);
+            put(&mut d, at + 0x08, 0x18 + n as u32 * 0x10);
+            for (c, chan) in chans.iter().enumerate() {
+                put(&mut d, at + 0x18 + c * 0x10, c as u32);
+                put(&mut d, at + 0x18 + c * 0x10 + 0x0C, chan.count);
+                let data = at + header + c * 0x800;
+                d[data..data + chan.data.len()].copy_from_slice(&chan.data);
+            }
+        }
+        d
+    }
+
+    fn chan(count: u32, data: &[u8]) -> Chan {
+        Chan { count, data: data.to_vec() }
+    }
+
+    fn message<T>(r: Result<T, IvaudError>) -> String {
+        match r {
+            Ok(_) => panic!("expected an error"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    #[test]
+    fn the_predictor_and_the_step_index_stay_in_range() {
+        let mut up = Ima::default();
+        let loud: Vec<i16> = (0..60).map(|_| up.decode(7)).collect();
+        assert_eq!(*loud.last().unwrap(), 32767);
+        assert_eq!(up.index, 88);
+        assert!(loud.windows(2).all(|w| w[0] <= w[1]));
+        let mut down = Ima { predictor: 0, index: 88 };
+        let low: Vec<i16> = (0..4).map(|_| down.decode(15)).collect();
+        assert_eq!(low[3], -32768);
+        let mut quiet = Ima { predictor: 5, index: 0 };
+        assert_eq!(quiet.decode(0), 5);
+        assert_eq!(quiet.index, 0);
+    }
+
+    #[test]
+    fn nibble_bits_add_step_fractions_and_bit_three_negates() {
+        let at = |nibble| Ima { predictor: 0, index: 16 }.decode(nibble);
+        assert_eq!(at(0), 4);
+        assert_eq!(at(1), 4 + 8);
+        assert_eq!(at(2), 4 + 17);
+        assert_eq!(at(4), 4 + 34);
+        assert_eq!(at(8), -4);
+        assert_eq!(at(0xF), -(4 + 34 + 17 + 8));
+    }
+
+    #[test]
+    fn an_odd_sample_count_leaves_out_the_last_high_nibble() {
+        let (mut out, mut state) = (Vec::new(), Ima::default());
+        append_ima(&mut out, &mut state, &[0x21, 0x03], 3);
+        assert_eq!(out.len(), 3);
+        let mut even = Vec::new();
+        append_ima(&mut even, &mut Ima::default(), &[0x21, 0x03], 4);
+        assert_eq!(even.len(), 4);
+        assert_eq!(even[..3], out[..]);
+    }
+
+    #[test]
+    fn interleaving_pads_short_channels_and_cuts_at_the_limit() {
+        let ch = [vec![1, 2, 3], vec![10]];
+        assert_eq!(interleave(&ch, 10), [1, 10, 2, 0, 3, 0]);
+        assert_eq!(interleave(&ch, 2), [1, 10, 2, 0]);
+        assert_eq!(interleave(&ch, 0), [1, 10]);
+        assert!(interleave(&[], 5).is_empty());
+        assert!(interleave(&[vec![], vec![]], 5).is_empty());
+    }
+
+    #[test]
+    fn data_that_is_no_stream_names_why() {
+        assert_eq!(message(info(&[])), "truncated at 0x0");
+        assert_eq!(message(info(&[0; 0x30])), "not a GTA IV sound");
+        let mut bank = stream();
+        put(&mut bank, 0x10, 3);
+        assert_eq!(message(info(&bank)), "a bank of sounds, not a stream");
+        assert!(!is_stream(&bank));
+        let mut far = stream();
+        put(&mut far, 0x00, 0x25000);
+        assert_eq!(message(info(&far)), "not a GTA IV sound");
+        assert!(is_stream(&stream()));
+    }
+
+    #[test]
+    fn the_channel_count_and_block_size_are_checked() {
+        for channels in [0u32, 17] {
+            let mut d = stream();
+            put(&mut d, 0x24, channels);
+            assert_eq!(message(info(&d)), format!("{channels} channels in blocks of 6144 bytes"));
+        }
+        let mut d = stream();
+        put(&mut d, 0x0C, 0);
+        assert_eq!(message(info(&d)), "2 channels in blocks of 0 bytes");
+    }
+
+    #[test]
+    fn the_blocks_must_fill_the_file_with_at_most_one_spare_block() {
+        let mut d = stream();
+        d.truncate(d.len() - 1);
+        assert_eq!(message(info(&d)), format!("1 blocks of 6144 bytes do not fill {} bytes", d.len()));
+        let mut spare = stream();
+        spare.extend(vec![0; 0x1800]);
+        assert!(info(&spare).is_ok());
+        spare.push(0);
+        assert!(info(&spare).is_err());
+    }
+
+    #[test]
+    fn a_stream_without_a_sample_rate_is_refused_and_the_rate_ignores_flag_bits() {
+        let mut d = stream();
+        put(&mut d, 0x50 + 0x18, 0);
+        assert_eq!(message(info(&d)), "no sample rate");
+        put(&mut d, 0x50 + 0x18, 0x0001_7D00);
+        assert_eq!(info(&d).unwrap().sample_rate, 32000);
+    }
+
+    #[test]
+    fn a_channel_table_cut_off_is_a_truncation() {
+        let mut d = stream();
+        put(&mut d, 0x14, 0x1_0000);
+        assert!(message(info(&d)).starts_with("truncated at "));
+    }
+
+    #[test]
+    fn codecs_other_than_ima_and_pcm_are_refused() {
+        let d = built(0x555, 1, &[vec![chan(1, &[0]), chan(1, &[0])]]);
+        assert_eq!(message(decode(&d)), "codec 0x555 (only IMA ADPCM and PCM are read)");
+    }
+
+    #[test]
+    fn pcm_channels_are_read_as_little_endian_samples() {
+        let a = [1i16, -2, 300, i16::MIN].iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>();
+        let b = [7i16, 8].iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>();
+        let d = built(PCM16, 4, &[vec![chan(4, &a), chan(2, &b)]]);
+        let pcm = decode(&d).unwrap();
+        assert_eq!((pcm.sample_rate, pcm.channels), (22050, 2));
+        assert_eq!(pcm.samples, [1, 7, -2, 8, 300, 0, i16::MIN, 0]);
+    }
+
+    #[test]
+    fn four_channels_use_the_larger_block_header() {
+        let ch = |v: i16| chan(1, &v.to_le_bytes());
+        let d = built(PCM16, 1, &[vec![ch(1), ch(2), ch(3), ch(4)]]);
+        assert_eq!(info(&d).unwrap().hashes, [0x100, 0x101, 0x102, 0x103]);
+        let pcm = decode(&d).unwrap();
+        assert_eq!((pcm.channels, pcm.samples), (4, vec![1, 2, 3, 4]));
+    }
+
+    #[test]
+    fn the_adpcm_state_runs_on_from_block_to_block() {
+        let blocks = [vec![chan(4, &[0x77, 0x0F]), chan(0, &[])], vec![chan(1, &[0x03]), chan(0, &[])]];
+        let pcm = decode(&built(IMA, 5, &blocks)).unwrap();
+        let first: Vec<i16> = pcm.samples.iter().step_by(2).copied().collect();
+        assert_eq!(first, [11, 41, -22, -13, 44]);
+        assert!(pcm.samples.iter().skip(1).step_by(2).all(|s| *s == 0));
+    }
+
+    #[test]
+    fn a_block_without_a_channel_table_ends_the_stream() {
+        let mut d = built(PCM16, 2, &[vec![chan(2, &[1, 0, 2, 0])]]);
+        put(&mut d, 0x200 + 0x08, 0x18);
+        assert!(decode(&d).unwrap().samples.is_empty());
+        put(&mut d, 0x200 + 0x08, 0x900);
+        assert!(decode(&d).unwrap().samples.is_empty());
+    }
+
+    #[test]
+    fn a_channel_running_past_the_file_is_an_error() {
+        let d = built(PCM16, 2, &[vec![chan(0x10000, &[]), chan(0, &[])]]);
+        assert_eq!(message(decode(&d)), "channel 0 runs past the file");
+    }
+
+    #[test]
+    fn more_samples_than_the_header_names_are_cut() {
+        let d = built(PCM16, 1, &[vec![chan(3, &[1, 0, 2, 0, 3, 0])]]);
+        assert_eq!(decode(&d).unwrap().samples, [1]);
+    }
 }

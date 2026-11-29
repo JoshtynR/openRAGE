@@ -608,3 +608,6 @@ mod tests {
         assert!(check_preview(&tree).is_err());
     }
 }
+
+#[cfg(test)]
+mod host_tests;

@@ -457,3 +457,6 @@ mod tests {
         assert_eq!(a.value(1, 2.0), Some([6.0, 16.0, 26.0, 0.0]), "the second block's second frame");
     }
 }
+
+#[cfg(test)]
+mod more_tests;

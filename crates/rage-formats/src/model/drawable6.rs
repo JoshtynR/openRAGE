@@ -948,3 +948,6 @@ mod tests {
         assert_eq!(mesh.positions[0], [1.0 + 0.5 * 2.0, 2.0 + 0.25 * 260.0, 3.0 + 2.0 * 3.0]);
     }
 }
+
+#[cfg(test)]
+mod more_tests;

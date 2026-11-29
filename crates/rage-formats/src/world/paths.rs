@@ -428,3 +428,6 @@ mod tests {
         assert_eq!(line_size([[0.0; 3], [3000.0, 0.0, 0.0]].into_iter()), 8.0);
     }
 }
+
+#[cfg(test)]
+mod parse_tests;

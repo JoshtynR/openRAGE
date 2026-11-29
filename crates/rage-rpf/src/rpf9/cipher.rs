@@ -384,3 +384,6 @@ mod tests {
         assert_eq!(whole, plain);
     }
 }
+
+#[cfg(test)]
+mod more_tests;

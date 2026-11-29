@@ -76,4 +76,42 @@ mod tests {
         assert_eq!(DotNetRandom::new(0).next(), 1_559_595_546);
         assert_eq!(DotNetRandom::new(42).next(), 1_434_747_710);
     }
+
+    #[test]
+    fn a_negative_seed_behaves_like_its_absolute_value() {
+        let mut a = DotNetRandom::new(-42);
+        let mut b = DotNetRandom::new(42);
+        assert_eq!((0..20).map(|_| a.next()).collect::<Vec<_>>(), (0..20).map(|_| b.next()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn the_smallest_seed_is_treated_as_the_largest() {
+        assert_eq!(DotNetRandom::new(i32::MIN).next(), DotNetRandom::new(i32::MAX).next());
+    }
+
+    #[test]
+    fn next_bytes_are_the_samples_modulo_256() {
+        let mut bytes = DotNetRandom::new(7);
+        let mut samples = DotNetRandom::new(7);
+        let mut buf = [0u8; 40];
+        bytes.next_bytes(&mut buf);
+        for b in buf {
+            assert_eq!(b, (samples.next() % 256) as u8);
+        }
+    }
+
+    #[test]
+    fn samples_are_never_negative() {
+        let mut rng = DotNetRandom::new(123);
+        assert!((0..500).all(|_| rng.next() >= 0));
+    }
+
+    #[test]
+    fn different_seeds_give_different_streams() {
+        let mut a = [0u8; 16];
+        let mut b = [0u8; 16];
+        DotNetRandom::new(1).next_bytes(&mut a);
+        DotNetRandom::new(2).next_bytes(&mut b);
+        assert_ne!(a, b);
+    }
 }

@@ -555,3 +555,6 @@ mod tests {
         assert!(same.system == res.system && same.graphics == res.graphics);
     }
 }
+
+#[cfg(test)]
+mod edit_tests;

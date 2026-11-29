@@ -205,4 +205,134 @@ mod tests {
     fn rejects_other_files() {
         assert!(parse(b"RSC\x05....").is_err());
     }
+
+    fn one_main(entries: Vec<(u32, String)>) -> Vec<u8> {
+        write(&[Table { name: "MAIN".into(), entries }])
+    }
+
+    fn message(r: Result<Vec<Table>, GxtError>) -> String {
+        r.unwrap_err().to_string()
+    }
+
+    #[test]
+    fn is_gxt_checks_length_version_and_block_name() {
+        assert!(!is_gxt(&[4, 0, 16, 0, b'T', b'A', b'B', b'L']));
+        let mut file = one_main(vec![(1, "a".into())]);
+        assert!(is_gxt(&file));
+        file[0] = 5;
+        assert!(!is_gxt(&file));
+        file[0] = 4;
+        file[2] = 8;
+        assert!(!is_gxt(&file));
+        file[2] = 16;
+        file[4] = b'X';
+        assert!(!is_gxt(&file));
+    }
+
+    #[test]
+    fn parse_names_the_format_for_foreign_data() {
+        assert_eq!(message(parse(b"2TXG\0\0\0\0\0\0\0\0")), "not a GTA IV text table (version 4, 16-bit characters)");
+    }
+
+    #[test]
+    fn a_file_cut_inside_the_string_block_is_an_error() {
+        let file = one_main(vec![(1, "abc".into())]);
+        assert_eq!(message(parse(&file[..file.len() - 3])), "TDAT block runs past the end");
+    }
+
+    #[test]
+    fn a_file_cut_before_the_table_record_is_an_error() {
+        let file = one_main(vec![(1, "abc".into())]);
+        let msg = message(parse(&file[..14]));
+        assert_eq!(msg, "TABL block runs past the end");
+    }
+
+    #[test]
+    fn a_missing_key_block_names_its_offset() {
+        let mut file = write(&sample());
+        let at = file.windows(4).position(|w| w == b"TKEY").unwrap();
+        file[at] = b'X';
+        assert_eq!(message(parse(&file)), format!("expected TKEY at {at:#x}"));
+    }
+
+    #[test]
+    fn a_missing_data_block_names_its_offset() {
+        let mut file = one_main(vec![(1, "a".into())]);
+        let at = file.windows(4).position(|w| w == b"TDAT").unwrap();
+        file[at + 1] = b'X';
+        assert_eq!(message(parse(&file)), format!("expected TDAT at {at:#x}"));
+    }
+
+    #[test]
+    fn a_string_without_terminator_is_an_error() {
+        let mut file = one_main(vec![(1, "ab".into())]);
+        let last = file.len() - 1;
+        file[last] = 1;
+        assert!(message(parse(&file)).starts_with("unterminated string at "));
+    }
+
+    #[test]
+    fn a_key_pointing_past_the_data_is_an_error() {
+        let mut file = one_main(vec![(1, "ab".into())]);
+        let keys = file.windows(4).position(|w| w == b"TKEY").unwrap() + 8;
+        file[keys..keys + 4].copy_from_slice(&0x1000u32.to_le_bytes());
+        assert!(message(parse(&file)).starts_with("unterminated string at "));
+    }
+
+    #[test]
+    fn long_table_names_are_cut_to_eight_bytes() {
+        let file = write(&[Table { name: "ABCDEFGHIJ".into(), entries: vec![(7, "x".into())] }]);
+        let tables = parse(&file).unwrap();
+        assert_eq!(tables[0].name, "ABCDEFGH");
+        assert_eq!(tables[0].entries, vec![(7, "x".to_owned())]);
+    }
+
+    #[test]
+    fn tables_without_entries_and_unicode_text_round_trip() {
+        let tables = vec![
+            Table { name: "MAIN".into(), entries: vec![(2, "Größe \u{20ac} \u{1f600}".into())] },
+            Table { name: "EMPTY".into(), entries: vec![] },
+        ];
+        assert_eq!(parse(&write(&tables)).unwrap(), tables);
+    }
+
+    #[test]
+    fn an_empty_list_of_tables_round_trips() {
+        let file = write(&[]);
+        assert_eq!(file.len(), 12);
+        assert!(parse(&file).unwrap().is_empty());
+    }
+
+    #[test]
+    fn to_text_uses_known_label_names_and_escapes() {
+        let tables = vec![Table { name: "MAIN".into(), entries: vec![(5, "a\nb".into()), (6, "c".into())] }];
+        let text = to_text(&tables, |h| (h == 5).then(|| "FIVE".to_owned()));
+        assert_eq!(text, "[MAIN]\n\tFIVE = a\\nb\n\t0x00000006 = c\n");
+    }
+
+    #[test]
+    fn from_text_hashes_names_and_accepts_both_separators_and_a_bom() {
+        let text = "\u{feff}[MAIN]\n\tLABEL = one\n0X10=two\n  0xff = three = four\n\n[B]\n";
+        let tables = from_text(text).unwrap();
+        assert_eq!(tables.len(), 2);
+        assert_eq!(tables[0].name, "MAIN");
+        assert_eq!(
+            tables[0].entries,
+            vec![
+                (rage_core::hash::joaat("LABEL"), "one".to_owned()),
+                (0x10, "two".to_owned()),
+                (0xFF, "three = four".to_owned()),
+            ]
+        );
+        assert_eq!(tables[1], Table { name: "B".into(), entries: vec![] });
+    }
+
+    #[test]
+    fn from_text_reports_the_line_of_each_mistake() {
+        assert_eq!(message(from_text("\n0x1 = a")), "line 2: text before the first [TABLE]");
+        assert_eq!(message(from_text("[]")), "line 1: table names have 1 to 7 characters");
+        assert_eq!(message(from_text("[MAIN]\n[ABCDEFGH]")), "line 2: table names have 1 to 7 characters");
+        assert_eq!(message(from_text("[MAIN]\nno separator")), "line 2: expected `label = text`");
+        assert_eq!(message(from_text("[MAIN]\n0xZZ = a")), "line 2: bad hash 0xZZ");
+    }
 }

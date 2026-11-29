@@ -565,3 +565,6 @@ mod tests {
         assert!(from_text(&bad, hash, None).unwrap_err().to_string().starts_with("line 6:"));
     }
 }
+
+#[cfg(test)]
+mod more_tests;

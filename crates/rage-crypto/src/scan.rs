@@ -100,3 +100,60 @@ pub fn scan_executable(exe: &[u8]) -> ExeScan {
 
     result.into_inner().expect("scan mutex")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scan_with(keys: usize, tables: usize, total: (usize, usize)) -> ExeScan {
+        let mut scan = ExeScan { ng_keys: vec![None; total.0], ng_tables: vec![None; total.1], ..Default::default() };
+        scan.ng_keys.iter_mut().take(keys).for_each(|k| *k = Some(vec![1]));
+        scan.ng_tables.iter_mut().take(tables).for_each(|t| *t = Some(vec![2]));
+        scan
+    }
+
+    #[test]
+    fn found_slots_are_counted() {
+        let scan = scan_with(3, 5, (10, 20));
+        assert_eq!(scan.ng_keys_found(), 3);
+        assert_eq!(scan.ng_tables_found(), 5);
+    }
+
+    #[test]
+    fn ng_is_complete_only_when_every_slot_is_filled() {
+        assert!(scan_with(10, 20, (10, 20)).has_complete_ng());
+        assert!(!scan_with(9, 20, (10, 20)).has_complete_ng());
+        assert!(!scan_with(10, 19, (10, 20)).has_complete_ng());
+    }
+
+    #[test]
+    fn an_empty_scan_with_no_slots_counts_as_complete() {
+        assert!(ExeScan::default().has_complete_ng());
+    }
+
+    #[test]
+    fn an_image_without_known_material_finds_nothing() {
+        let image: Vec<u8> = (0..5000u32).map(|i| (i * 31 % 251) as u8).collect();
+        let scan = scan_executable(&image);
+        assert!(scan.aes_key.is_none());
+        assert!(scan.hash_lut.is_none());
+        assert_eq!(scan.ng_keys.len(), key_hashes::NG_KEYS.len());
+        assert_eq!(scan.ng_tables.len(), key_hashes::NG_DECRYPT_TABLES.len());
+        assert_eq!(scan.ng_keys_found(), 0);
+        assert_eq!(scan.ng_tables_found(), 0);
+        assert!(!scan.has_complete_ng());
+    }
+
+    #[test]
+    fn an_empty_image_is_scanned_without_finding_anything() {
+        let scan = scan_executable(&[]);
+        assert!(scan.aes_key.is_none());
+        assert_eq!(scan.ng_keys_found(), 0);
+    }
+
+    #[test]
+    fn an_image_shorter_than_every_window_finds_nothing() {
+        let scan = scan_executable(&[0u8; 20]);
+        assert_eq!(scan.ng_tables_found(), 0);
+    }
+}

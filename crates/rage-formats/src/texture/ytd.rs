@@ -526,3 +526,6 @@ mod gta4_tests {
         assert_eq!(gta4_texture_name("plain"), "plain");
     }
 }
+
+#[cfg(test)]
+mod tests;

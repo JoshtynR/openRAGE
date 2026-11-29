@@ -574,3 +574,6 @@ mod tests {
         assert!(text.contains("@0xa:"), "{text}");
     }
 }
+
+#[cfg(test)]
+mod more_tests;

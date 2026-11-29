@@ -57,3 +57,66 @@ fn round_shifted(d: &[u8; 16], k: &[u32], t: &[[u32; 256]; 16]) -> [u8; 16] {
         l(3) ^ l(6) ^ l(9) ^ l(12) ^ k[3],
     ])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn zero_tables() -> Box<NgTables> {
+        vec![[[0u32; 256]; 16]; 17].into_boxed_slice().try_into().unwrap()
+    }
+
+    fn key_with_words() -> NgKey {
+        std::array::from_fn(|i| 0x0101_0101u32.wrapping_mul(i as u32 + 1))
+    }
+
+    #[test]
+    fn with_empty_tables_every_block_becomes_the_last_round_key() {
+        let key = key_with_words();
+        let mut data = [0xAAu8; 32];
+        decrypt_ng(&mut data, &key, &zero_tables());
+        let expected = pack([key[64], key[65], key[66], key[67]]);
+        assert_eq!(data[..16], expected);
+        assert_eq!(data[16..], expected);
+    }
+
+    #[test]
+    fn a_trailing_partial_block_is_left_alone() {
+        let key = key_with_words();
+        let mut data = [0x55u8; 21];
+        decrypt_ng(&mut data, &key, &zero_tables());
+        assert_eq!(data[16..], [0x55u8; 5]);
+        assert_ne!(data[..16], [0x55u8; 16]);
+    }
+
+    #[test]
+    fn data_shorter_than_a_block_is_untouched() {
+        let mut data = [9u8; 15];
+        decrypt_ng(&mut data, &key_with_words(), &zero_tables());
+        assert_eq!(data, [9u8; 15]);
+    }
+
+    #[test]
+    fn the_last_round_looks_up_each_byte_in_its_own_table() {
+        let key = [0u32; 68];
+        let mut tables = zero_tables();
+        for (i, table) in tables[16].iter_mut().enumerate() {
+            for (v, entry) in table.iter_mut().enumerate() {
+                *entry = ((i as u32 + 1) << 8) | v as u32;
+            }
+        }
+        let mut data = [0u8; 16];
+        decrypt_ng(&mut data, &key, &tables);
+        let word = |a: u32, b: u32, c: u32, d: u32| a ^ b ^ c ^ d;
+        let w0 = word(1 << 8, 2 << 8, 3 << 8, 4 << 8);
+        let w1 = word(5 << 8, 6 << 8, 7 << 8, 8 << 8);
+        assert_eq!(data[0..4], w0.to_le_bytes());
+        assert_eq!(data[4..8], w1.to_le_bytes());
+    }
+
+    #[test]
+    fn pack_writes_little_endian_words() {
+        assert_eq!(pack([1, 2, 3, 0x0403_0201])[..8], [1, 0, 0, 0, 2, 0, 0, 0]);
+        assert_eq!(pack([0, 0, 0, 0x0403_0201])[12..], [1, 2, 3, 4]);
+    }
+}

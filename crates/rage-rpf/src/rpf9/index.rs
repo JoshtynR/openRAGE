@@ -573,3 +573,6 @@ mod tests {
         assert!(Catalog::parse(b, 320).is_err());
     }
 }
+
+#[cfg(test)]
+mod more_tests;
