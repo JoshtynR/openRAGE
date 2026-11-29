@@ -808,7 +808,7 @@ fn gta6_nav_mesh(rpf: &rage_rpf::Rpf9, i: usize) -> Result<LoadedModel> {
 }
 
 /// A GTA VI model: a collision (`.#bn`), a nav mesh (`.#nv`) or a drawable.
-fn load_gta6(game_dir: &Path, rpf: &rage_rpf::Rpf9, i: usize, vpath: &str) -> Result<LoadedModel> {
+pub(crate) fn load_gta6(game_dir: &Path, rpf: &rage_rpf::Rpf9, i: usize, vpath: &str) -> Result<LoadedModel> {
     let lower = vpath.to_ascii_lowercase();
     if lower.ends_with(".#bn") {
         return gta6_collision(rpf, i);
