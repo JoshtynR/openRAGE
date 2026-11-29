@@ -1,7 +1,7 @@
 //! Resumable GTA VI GLB/DDS export for use by external engines.
 //! Unreadable resources are recorded in JSONL manifests rather than stopping the run.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, HashMap};
 use rayon::prelude::*;
 use std::time::Instant;
 use std::fs::{self, File};
@@ -24,6 +24,7 @@ pub struct Options {
     pub limit: Option<usize>,
     /// Worker count; None uses available parallelism.
     pub threads: Option<usize>,
+    pub world_only: bool,
     /// Overwrite existing files, otherwise resume by skipping nonempty outputs.
     pub overwrite: bool,
     pub skip_models: bool,
@@ -138,15 +139,22 @@ fn one_model(
     }))
 }
 
-fn export_models(game: &Path, out: &Path, options: Options, cancel: &AtomicBool, progress: &mut (dyn FnMut(String) + Send)) -> Result<Value> {
+fn export_models(game: &Path, out: &Path, options: Options, refs: Option<&(HashSet<u32>, HashMap<String, HashMap<usize, u32>>, usize)>, texture_keys: &mut HashSet<u64>, cancel: &AtomicBool, progress: &mut (dyn FnMut(String) + Send)) -> Result<Value> {
     let path = crate::index_path(game).context("could not locate the game index")?;
     ensure!(path.exists(), "missing search index; run openrage --game <DIR> index first");
     let index = rage_index::Index::open(&path)?;
     ensure!(index.is_complete()?, "the search index is incomplete; run openrage index again");
     let mut files = index.files_with_extensions(&[".#dr", ".#ft", ".#dd"])?;
+    if let Some((wanted, dictionaries, _)) = refs {
+        files.retain(|(name, path)| {
+            if path.to_ascii_lowercase().ends_with(".#dd") { dictionaries.contains_key(path) }
+            else { wanted.contains(&archetype_hash(name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem))) }
+        });
+    }
     files.sort_by(|a, b| a.1.cmp(&b.1));
     let selected = files.len().min(options.limit.unwrap_or(usize::MAX));
-    let mut log = manifest(out, "models")?;
+    let mut log = manifest(out, if options.world_only { "world-models" } else { "models" })?;
+    let mut resolved = HashSet::<u32>::new();
     let (mut written, mut existing, mut failed) = (0usize, 0usize, 0usize);
 
     let started = Instant::now();
@@ -167,10 +175,14 @@ fn export_models(game: &Path, out: &Path, options: Options, cancel: &AtomicBool,
                 let mut outputs = Vec::new();
                 for (i, (name, drawable)) in drawables.into_iter().enumerate() {
                     if cancel.load(Ordering::Relaxed) { break; }
+                    let hash = if let Some((_, dictionaries, _)) = refs {
+                        let Some(hash) = dictionaries.get(&source).and_then(|d| d.get(&i)) else { continue; };
+                        *hash
+                    } else { archetype_hash(&name) };
                     let suffix = format!("{i:04}_{name}");
                     let member = LoadedModel::from_drawables(vec![(name, drawable)]);
                     match one_model(out, &source, &suffix, &member.drawables[0].0, &member, options.overwrite) {
-                        Ok(item) => outputs.push(item),
+                        Ok(mut item) => { item["model_hash"] = json!(format!("{hash:08x}")); outputs.push(item); },
                         Err(error) => outputs.push(json!({
                             "source": source, "member": suffix, "status": "failed",
                             "error": error.to_string()
@@ -197,6 +209,18 @@ fn export_models(game: &Path, out: &Path, options: Options, cancel: &AtomicBool,
                     Some("written") => written += 1,
                     _ => failed += 1,
                 }
+                if matches!(item["status"].as_str(), Some("written" | "existing")) {
+                    if let Some(hash) = item["model_hash"].as_str().and_then(|h| u32::from_str_radix(h, 16).ok()) { resolved.insert(hash); }
+                    if options.world_only {
+                        if let Some(path) = item["material"].as_str() {
+                            let mat: Value = serde_json::from_reader(File::open(out.join(path))?)?;
+                            if let Some(drawables) = mat["drawables"].as_array() { for d in drawables { if let Some(shaders) = d["shaders"].as_array() { for shader in shaders {
+                                if let Some(keys) = shader["texture_keys"].as_array() { texture_keys.extend(keys.iter().filter_map(Value::as_u64)); }
+                                if let Some(samplers) = shader["samplers"].as_array() { texture_keys.extend(samplers.iter().filter_map(|s| s["texture_key"].as_u64())); }
+                            } } } }
+                        }
+                    }
+                }
                 json_line(&mut log, &item)?;
             },
             Err(error) => {
@@ -213,14 +237,19 @@ fn export_models(game: &Path, out: &Path, options: Options, cancel: &AtomicBool,
         progress(format!("Models: {processed}/{selected} sources — {written} written, {existing} existing, {failed} failed — {rate:.1}/s, ETA {}m {}s", eta / 60, eta % 60));
     }
     log.flush()?;
+    if let Some((wanted, _, scan_failures)) = refs {
+        let mut missing: Vec<_> = wanted.difference(&resolved).map(|h| format!("{h:08x}")).collect();
+        missing.sort();
+        json_file(&out.join("manifests/world-dependencies.json"), &json!({"referenced_models": wanted.len(), "resolved_models": resolved.len(), "unresolved_or_not_exported": missing, "scan_failures": scan_failures, "texture_keys": texture_keys.len()}))?;
+    }
     Ok(json!({ "source_files_selected": selected, "written": written, "existing": existing, "failed_items_or_sources": failed }))
 }
 
-fn export_textures(game: &Path, out: &Path, options: Options, cancel: &AtomicBool, progress: &mut (dyn FnMut(String) + Send)) -> Result<Value> {
+fn export_textures(game: &Path, out: &Path, options: Options, wanted: Option<&HashSet<u64>>, cancel: &AtomicBool, progress: &mut (dyn FnMut(String) + Send)) -> Result<Value> {
     let mut pools = Vec::new();
     crate::detect::collect_archives(game, &["ttpf"], &mut pools);
     pools.sort();
-    let mut log = manifest(out, "textures")?;
+    let mut log = manifest(out, if options.world_only { "world-textures" } else { "textures" })?;
     let mut seen = HashSet::new();
     let mut selected_keys = HashSet::new();
     let (mut attempted, mut written, mut existing, mut failed) = (0usize, 0usize, 0usize, 0usize);
@@ -241,7 +270,7 @@ fn export_textures(game: &Path, out: &Path, options: Options, cancel: &AtomicBoo
         for (number, &key) in pool.keys().iter().enumerate() {
             if cancel.load(Ordering::Relaxed) { break; }
 
-            if key == 0 || seen.contains(&key) { continue; }
+            if key == 0 || seen.contains(&key) || wanted.is_some_and(|w| !w.contains(&key)) { continue; }
             if !selected_keys.contains(&key) && selected_keys.len() >= options.limit.unwrap_or(usize::MAX) {
                 continue;
             }
@@ -306,6 +335,10 @@ fn export_textures(game: &Path, out: &Path, options: Options, cancel: &AtomicBoo
         }
     }
     log.flush()?;
+    if let Some(wanted) = wanted {
+        let mut missing: Vec<_> = wanted.difference(&seen).map(|k| format!("{k:016x}")).collect(); missing.sort();
+        json_file(&out.join("manifests/world-missing-textures.json"), &json!(missing))?;
+    }
     Ok(json!({
         "pools_found": pools.len(), "unique_keys_selected": selected_keys.len(), "decode_attempts": attempted,
         "written": written, "existing": existing, "failed_attempts": failed
@@ -333,17 +366,24 @@ pub fn run_with_progress(game: &Path, out: &Path, options: Options, cancel: &Ato
         "limit_per_category": options.limit,
         "warning": "Unsupported and unreadable assets remain unexported; see manifests"
     });
-    if !options.skip_models {
+    ensure!(!options.world_only || !options.skip_models || options.skip_textures, "world-only texture export requires the model stage to collect dependencies");
+    let refs = if options.world_only && !options.skip_models {
+        progress("Scanning world placement and dictionary references...".into());
+        Some(pool.install(|| super::world::export_references(game, cancel, &std::sync::Mutex::new(&mut *progress)))?)
+    } else { None };
+    let mut texture_keys = HashSet::new();
+    report["world_only"] = json!(options.world_only);
+    if !options.skip_models && !cancel.load(Ordering::Relaxed) {
         progress("Exporting models to GLB...".into());
-        report["models"] = pool.install(|| export_models(game, out, options, cancel, progress))?;
+        report["models"] = pool.install(|| export_models(game, out, options, refs.as_ref(), &mut texture_keys, cancel, progress))?;
     }
     if !options.skip_textures && !cancel.load(Ordering::Relaxed) {
         progress("Exporting textures to DDS...".into());
-        report["textures"] = export_textures(game, out, options, cancel, progress)?;
+        report["textures"] = export_textures(game, out, options, options.world_only.then_some(&texture_keys), cancel, progress)?;
     }
     if !options.skip_world && !cancel.load(Ordering::Relaxed) {
         progress("Exporting world placements to JSON...".into());
-        report["world"] = pool.install(|| super::world::export_json_controlled(game, &out.join("world"), options.limit, options.overwrite, cancel, &std::sync::Mutex::new(progress)))?;
+        report["world"] = pool.install(|| super::world::export_json_controlled(game, &out.join("world"), options.limit, options.overwrite, cancel, &std::sync::Mutex::new(&mut *progress)))?;
     }
     report["cancelled"] = json!(cancel.load(Ordering::Relaxed));
     json_file(&out.join("manifests").join("summary.json"), &report)?;
