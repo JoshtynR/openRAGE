@@ -167,15 +167,53 @@ fn export_models(game: &Path, out: &Path, options: Options, refs: Option<&(HashS
     }
     let archive_count = archives.len();
     let archives: Vec<_> = archives.into_iter().collect();
+    {
+    let record = std::sync::Mutex::new(|source: String, result: Result<Vec<Value>>| -> Result<()> {
+        processed += 1;
+        match result {
+            Ok(items) => for item in items {
+                match item["status"].as_str() {
+                    Some("existing") => existing += 1,
+                    Some("written") => written += 1,
+                    _ => failed += 1,
+                }
+                if matches!(item["status"].as_str(), Some("written" | "existing")) {
+                    if let Some(hash) = item["model_hash"].as_str().and_then(|h| u32::from_str_radix(h, 16).ok()) { resolved.insert(hash); }
+                    if options.world_only {
+                        if let Some(path) = item["material"].as_str() {
+                            let mat: Value = serde_json::from_reader(File::open(out.join(path))?)?;
+                            if let Some(drawables) = mat["drawables"].as_array() { for d in drawables { if let Some(shaders) = d["shaders"].as_array() { for shader in shaders {
+                                if let Some(keys) = shader["texture_keys"].as_array() { texture_keys.extend(keys.iter().filter_map(Value::as_u64)); }
+                                if let Some(samplers) = shader["samplers"].as_array() { texture_keys.extend(samplers.iter().filter_map(|s| s["texture_key"].as_u64())); }
+                            } } } }
+                        }
+                    }
+                }
+                json_line(&mut log, &item)?;
+            },
+            Err(error) => {
+                failed += 1;
+                json_line(&mut log, &json!({
+                    "source": source, "status": "failed", "error": error.to_string()
+                }))?;
+            }
+        }
+        log.flush()?;
+        let rate = processed as f64 / started.elapsed().as_secs_f64().max(0.001);
+        let eta = (selected.saturating_sub(processed) as f64 / rate.max(0.001)) as u64;
+        progress(format!("Models: {processed}/{selected} sources — {written} written, {existing} existing, {failed} failed — {rate:.1}/s, ETA {}m {}s", eta / 60, eta % 60));
+        Ok(())
+    });
     for batch in archives.chunks(rayon::current_num_threads().clamp(1, 4)) {
         if cancel.load(Ordering::Relaxed) { break; }
-        let results: Vec<_> = batch.par_iter().flat_map(|(archive, sources)| {
+        let record = &record;
+        batch.par_iter().try_for_each(|(archive, sources)| -> Result<()> {
             let opened = match rage_mods::resolve(game, archive, None) {
                 Ok((Node::Rpf9Dir(rpf, _), _)) => rpf.entries().ok().map(|entries| (rpf, entries)),
                 _ => None,
             };
-            sources.par_iter().filter_map(move |source| {
-        if cancel.load(Ordering::Relaxed) { return None; }
+            sources.par_iter().try_for_each(|source| -> Result<()> {
+        if cancel.load(Ordering::Relaxed) { return Ok(()); }
         let source = source.clone();
         let result: Result<Vec<Value>> = (|| {
             // Fall back to the original resolver if a grouped lookup fails.
@@ -217,44 +255,11 @@ fn export_models(game: &Path, out: &Path, options: Options, refs: Option<&(HashS
                 Ok(vec![one_model(out, &source, "", stem, &model, options.overwrite)?])
             }
         })();
-        Some((source, result))
-        }).collect::<Vec<_>>()
-        }).collect();
-        for (source, result) in results {
-        processed += 1;
-        match result {
-            Ok(items) => for item in items {
-                match item["status"].as_str() {
-                    Some("existing") => existing += 1,
-                    Some("written") => written += 1,
-                    _ => failed += 1,
-                }
-                if matches!(item["status"].as_str(), Some("written" | "existing")) {
-                    if let Some(hash) = item["model_hash"].as_str().and_then(|h| u32::from_str_radix(h, 16).ok()) { resolved.insert(hash); }
-                    if options.world_only {
-                        if let Some(path) = item["material"].as_str() {
-                            let mat: Value = serde_json::from_reader(File::open(out.join(path))?)?;
-                            if let Some(drawables) = mat["drawables"].as_array() { for d in drawables { if let Some(shaders) = d["shaders"].as_array() { for shader in shaders {
-                                if let Some(keys) = shader["texture_keys"].as_array() { texture_keys.extend(keys.iter().filter_map(Value::as_u64)); }
-                                if let Some(samplers) = shader["samplers"].as_array() { texture_keys.extend(samplers.iter().filter_map(|s| s["texture_key"].as_u64())); }
-                            } } } }
-                        }
-                    }
-                }
-                json_line(&mut log, &item)?;
-            },
-            Err(error) => {
-                failed += 1;
-                json_line(&mut log, &json!({
-                    "source": source, "status": "failed", "error": error.to_string()
-                }))?;
-            }
-        }
-        }
-        log.flush()?;
-        let rate = processed as f64 / started.elapsed().as_secs_f64().max(0.001);
-        let eta = (selected.saturating_sub(processed) as f64 / rate.max(0.001)) as u64;
-        progress(format!("Models: {processed}/{selected} sources — {written} written, {existing} existing, {failed} failed — {rate:.1}/s, ETA {}m {}s", eta / 60, eta % 60));
+        let mut callback = record.lock().map_err(|_| anyhow::anyhow!("export manifest lock poisoned"))?;
+        callback(source, result)
+            })
+        })?;
+    }
     }
     log.flush()?;
     if let Some((wanted, _, scan_failures)) = refs {
