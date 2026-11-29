@@ -350,7 +350,7 @@ fn wire_list(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_extract_selected(move || with_ui(&w, start_extract));
     let w = ui.as_weak();
-    ui.on_batch_export(move || with_ui(&w, start_batch_export));
+    ui.on_batch_export(move |models, textures, world, overwrite, threads, limit| with_ui(&w, |ui| start_batch_export(ui, models, textures, world, overwrite, &threads, &limit)));
 }
 
 /// The model preview: camera, suggestions, export and the viewer window.
