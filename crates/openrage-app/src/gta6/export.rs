@@ -216,7 +216,7 @@ fn export_models(game: &Path, out: &Path, options: Options, cancel: &AtomicBool,
     Ok(json!({ "source_files_selected": selected, "written": written, "existing": existing, "failed_items_or_sources": failed }))
 }
 
-fn export_textures(game: &Path, out: &Path, options: Options, cancel: &AtomicBool, progress: &mut dyn FnMut(String)) -> Result<Value> {
+fn export_textures(game: &Path, out: &Path, options: Options, cancel: &AtomicBool, progress: &mut (dyn FnMut(String) + Send)) -> Result<Value> {
     let mut pools = Vec::new();
     crate::detect::collect_archives(game, &["ttpf"], &mut pools);
     pools.sort();
@@ -319,7 +319,7 @@ pub fn run(game: &Path, out: &Path, options: Options) -> Result<()> {
 }
 
 /// Shared CLI and GUI export entry point.
-pub fn run_with_progress(game: &Path, out: &Path, options: Options, cancel: &AtomicBool, progress: &mut dyn FnMut(String)) -> Result<()> {
+pub fn run_with_progress(game: &Path, out: &Path, options: Options, cancel: &AtomicBool, progress: &mut (dyn FnMut(String) + Send)) -> Result<()> {
     ensure!(crate::detect::is_gta6_dir(game), "this exporter supports GTA VI installations only");
     let game_abs = fs::canonicalize(game).context("could not resolve game directory")?;
     fs::create_dir_all(out)?;
