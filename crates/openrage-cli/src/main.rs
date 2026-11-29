@@ -287,12 +287,12 @@ fn run() -> Result<()> {
             cmd_edit_textures(&game_dir, &path, &sets, &removes, keys)
         }
         Command::Textures { path, export, png, .. } => cmd_textures(&game_dir, &path, export.as_deref(), png, keys),
-        Command::ExportAssets { out, limit, overwrite, skip_models, skip_textures, skip_world } => {
+        Command::ExportAssets { threads, out, limit, overwrite, skip_models, skip_textures, skip_world } => {
             openrage_app::gta6::export::run(
                 &game_dir,
                 &out,
                 openrage_app::gta6::export::Options {
-                threads: None,
+                threads,
                     limit,
                     overwrite,
                     skip_models,
