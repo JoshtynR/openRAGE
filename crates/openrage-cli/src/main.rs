@@ -292,6 +292,7 @@ fn run() -> Result<()> {
                 &game_dir,
                 &out,
                 openrage_app::gta6::export::Options {
+                threads: None,
                     limit,
                     overwrite,
                     skip_models,
