@@ -1,0 +1,284 @@
+//! Resumable GTA VI GLB/DDS export for use by external engines.
+//! Unreadable resources are recorded in JSONL manifests rather than stopping the run.
+
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{BufWriter, Write};
+use std::path::Path;
+
+use anyhow::{Context, Result, ensure};
+use rage_formats::texture::dds;
+use rage_formats::ttpf::Pool;
+use rage_rpf::vfs::Node;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::models::{self, LoadedModel};
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Options {
+    /// Limit the model source files and unique texture keys attempted per run.
+    pub limit: Option<usize>,
+    /// Overwrite existing files, otherwise resume by skipping nonempty outputs.
+    pub overwrite: bool,
+    pub skip_models: bool,
+    pub skip_textures: bool,
+    pub skip_world: bool,
+}
+
+/// Stable ID avoids collisions when archives contain the same file names.
+pub(crate) fn source_id(source: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(source.as_bytes());
+    format!("{:x}", hasher.finalize())[..24].to_owned()
+}
+
+pub(crate) fn json_file(path: &Path, value: &Value) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let temp = path.with_extension("json.part");
+    let file = File::create(&temp).with_context(|| format!("creating {}", temp.display()))?;
+    serde_json::to_writer_pretty(BufWriter::new(file), value)?;
+    if path.exists() {
+        fs::remove_file(path)?;
+    }
+    fs::rename(&temp, path)?;
+    Ok(())
+}
+
+fn binary_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let temp = path.with_extension("part");
+    fs::write(&temp, bytes).with_context(|| format!("writing {}", temp.display()))?;
+    if path.exists() {
+        fs::remove_file(path)?;
+    }
+    fs::rename(&temp, path)?;
+    Ok(())
+}
+
+fn already_written(path: &Path, overwrite: bool) -> bool {
+    !overwrite && fs::metadata(path).is_ok_and(|m| m.len() > 0)
+}
+
+fn json_line(writer: &mut BufWriter<File>, value: &Value) -> Result<()> {
+    serde_json::to_writer(&mut *writer, value)?;
+    writer.write_all(b"\n")?;
+    Ok(())
+}
+
+fn manifest(out: &Path, name: &str) -> Result<BufWriter<File>> {
+    let dir = out.join("manifests");
+    fs::create_dir_all(&dir)?;
+    Ok(BufWriter::new(File::create(dir.join(format!("{name}.jsonl")))?))
+}
+
+fn materials(model: &LoadedModel, source: &str, asset: &str) -> Value {
+    let drawables: Vec<Value> = model.drawables.iter().map(|(name, drawable)| {
+        let shaders: Vec<Value> = drawable.shaders.iter().map(|shader| json!({
+            "shader_hash": format!("{:08x}", shader.name_hash),
+            "texture_keys": shader.textures,
+            "samplers": shader.samplers.iter().map(|(parameter, key)| json!({
+                "parameter_hash": format!("{parameter:08x}"),
+                "texture_key": key
+            })).collect::<Vec<_>>()
+        })).collect();
+        json!({
+            "name": name,
+            "vertices": drawable.vertex_count(),
+            "triangles": drawable.triangle_count(),
+            "shaders": shaders
+        })
+    }).collect();
+    json!({
+        "asset": asset,
+        "source": source,
+        "coordinate_system": "OpenRAGE glTF writer transforms axes",
+        "drawables": drawables
+    })
+}
+
+fn one_model(out: &Path, source: &str, suffix: &str, model: &LoadedModel, overwrite: bool) -> Result<Value> {
+    let asset = source_id(&format!("{source}#{suffix}"));
+    let glb_path = out.join("models").join(format!("{asset}.glb"));
+    let mat_path = out.join("materials").join(format!("{asset}.json"));
+    let resume = already_written(&glb_path, overwrite);
+    if !resume {
+        let name = if suffix.is_empty() { source.rsplit('/').next().unwrap_or("model") } else { suffix };
+        let glb = models::to_glb(model, name, &model.default_look())
+            .context("model contains no exportable geometry")?;
+        binary_file(&glb_path, &glb)?;
+    }
+    if !already_written(&mat_path, overwrite) {
+        json_file(&mat_path, &materials(model, source, &asset))?;
+    }
+    Ok(json!({
+        "source": source, "member": suffix, "asset": asset,
+        "glb": format!("models/{asset}.glb"),
+        "material": format!("materials/{asset}.json"),
+        "status": if resume { "existing" } else { "written" }
+    }))
+}
+
+fn export_models(game: &Path, out: &Path, options: Options) -> Result<Value> {
+    let path = crate::index_path(game).context("could not locate the game index")?;
+    ensure!(path.exists(), "missing search index; run openrage --game <DIR> index first");
+    let index = rage_index::Index::open(&path)?;
+    ensure!(index.is_complete()?, "the search index is incomplete; run openrage index again");
+    let mut files = index.files_with_extensions(&[".#dr", ".#ft", ".#dd"])?;
+    files.sort_by(|a, b| a.1.cmp(&b.1));
+    let selected = files.len().min(options.limit.unwrap_or(usize::MAX));
+    let mut log = manifest(out, "models")?;
+    let (mut written, mut existing, mut failed) = (0usize, 0usize, 0usize);
+
+    for (_, source) in files.into_iter().take(selected) {
+        let result: Result<Vec<Value>> = (|| {
+            if source.to_ascii_lowercase().ends_with(".#dd") {
+                let (Node::Rpf9File(rpf, entry), _) = rage_mods::resolve(game, &source, None)?
+                else {
+                    anyhow::bail!("not an RPF9 model dictionary");
+                };
+                let drawables = crate::gta6_models::load(&rpf, entry)?;
+                let mut outputs = Vec::new();
+                for (i, (name, drawable)) in drawables.into_iter().enumerate() {
+                    let suffix = format!("{i:04}_{name}");
+                    let member = LoadedModel::from_drawables(vec![(name, drawable)]);
+                    outputs.push(one_model(out, &source, &suffix, &member, options.overwrite)?);
+                }
+                Ok(outputs)
+            } else {
+                let model = models::load(game, None, &source)?;
+                Ok(vec![one_model(out, &source, "", &model, options.overwrite)?])
+            }
+        })();
+        match result {
+            Ok(items) => for item in items {
+                if item["status"] == "existing" { existing += 1; } else { written += 1; }
+                json_line(&mut log, &item)?;
+            },
+            Err(error) => {
+                failed += 1;
+                json_line(&mut log, &json!({
+                    "source": source, "status": "failed", "error": error.to_string()
+                }))?;
+            }
+        }
+        if (written + existing + failed).is_multiple_of(100) {
+            eprintln!("Models: wrote {written}, existing {existing}, failed {failed}");
+        }
+    }
+    log.flush()?;
+    Ok(json!({ "source_files_selected": selected, "written": written, "existing": existing, "failed_sources": failed }))
+}
+
+fn export_textures(game: &Path, out: &Path, options: Options) -> Result<Value> {
+    let mut pools = Vec::new();
+    crate::detect::collect_archives(game, &["ttpf"], &mut pools);
+    pools.sort();
+    let mut log = manifest(out, "textures")?;
+    let mut seen = HashSet::new();
+    let (mut attempted, mut written, mut existing, mut failed) = (0usize, 0usize, 0usize, 0usize);
+    'pools: for path in &pools {
+        let pool = match Pool::open(path) {
+            Ok(pool) => pool,
+            Err(error) => {
+                failed += 1;
+                json_line(&mut log, &json!({
+                    "pool": path.display().to_string(),
+                    "error": error.to_string(), "status": "failed"
+                }))?;
+                continue;
+            }
+        };
+        for (number, &key) in pool.keys().iter().enumerate() {
+            if key == 0 || seen.contains(&key) { continue; }
+            if attempted >= options.limit.unwrap_or(usize::MAX) { break 'pools; }
+            attempted += 1;
+            let asset = format!("{key:016x}");
+            let file = out.join("textures").join(format!("{asset}.dds"));
+            if already_written(&file, options.overwrite) {
+                seen.insert(key);
+                existing += 1;
+                json_line(&mut log, &json!({
+                    "key": asset, "file": format!("textures/{asset}.dds"),
+                    "status": "existing", "pool": path.display().to_string(), "index": number
+                }))?;
+                continue;
+            }
+            match pool.texture_with_mips(number, None) {
+                Ok(mut texture) => {
+                    texture.name = asset.clone();
+                    let bytes = dds::to_dds(&texture);
+                    match binary_file(&file, &bytes) {
+                        Ok(()) => {
+                            seen.insert(key);
+                            written += 1;
+                            json_line(&mut log, &json!({
+                                "key": asset, "file": format!("textures/{asset}.dds"),
+                                "status": "written", "pool": path.display().to_string(),
+                                "index": number, "width": texture.width, "height": texture.height,
+                                "format": texture.format.name(), "mip_count": texture.levels
+                            }))?;
+                        }
+                        Err(error) => {
+                            failed += 1;
+                            json_line(&mut log, &json!({
+                                "key": asset, "status": "failed", "error": error.to_string()
+                            }))?;
+                        }
+                    }
+                }
+                Err(error) => {
+                    failed += 1;
+                    json_line(&mut log, &json!({
+                        "key": asset, "status": "failed", "pool": path.display().to_string(),
+                        "index": number, "error": error.to_string()
+                    }))?;
+                }
+            }
+            if attempted.is_multiple_of(500) {
+                eprintln!("Textures: {attempted} attempted, {written} written, {existing} existing, {failed} errors");
+            }
+        }
+    }
+    log.flush()?;
+    Ok(json!({
+        "pools_found": pools.len(), "unique_attempts": attempted,
+        "written": written, "existing": existing, "failed_attempts": failed
+    }))
+}
+
+/// Exports supported resources from a locally readable GTA VI installation.
+/// Output must be outside the game installation.
+pub fn run(game: &Path, out: &Path, options: Options) -> Result<()> {
+    ensure!(crate::detect::is_gta6_dir(game), "this exporter supports GTA VI installations only");
+    let game_abs = fs::canonicalize(game).context("could not resolve game directory")?;
+    fs::create_dir_all(out)?;
+    let out_abs = fs::canonicalize(out)?;
+    ensure!(!out_abs.starts_with(&game_abs), "choose an output directory outside the game installation");
+    let mut report = json!({
+        "format": "OpenRAGE batch export v1",
+        "game": game.display().to_string(),
+        "output": out.display().to_string(),
+        "limit_per_category": options.limit,
+        "warning": "Unsupported and unreadable assets remain unexported; see manifests"
+    });
+    if !options.skip_models {
+        eprintln!("Exporting models to GLB...");
+        report["models"] = export_models(game, out, options)?;
+    }
+    if !options.skip_textures {
+        eprintln!("Exporting textures to DDS...");
+        report["textures"] = export_textures(game, out, options)?;
+    }
+    if !options.skip_world {
+        eprintln!("Exporting world placements to JSON...");
+        report["world"] = super::world::export_json(game, &out.join("world"), options.limit, options.overwrite)?;
+    }
+    json_file(&out.join("manifests").join("summary.json"), &report)?;
+    eprintln!("Export complete: {}", out.join("manifests/summary.json").display());
+    Ok(())
+}
