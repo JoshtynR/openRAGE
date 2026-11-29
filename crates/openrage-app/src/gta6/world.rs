@@ -1000,8 +1000,12 @@ mod tests {
 /// Locations, archetype hashes, per-instance scale/rotation, and LOD parent
 /// references are retained; the meshes are exported separately.
 pub fn export_json(game: &Path, out: &Path, limit: Option<usize>, overwrite: bool) -> Result<serde_json::Value> {
-    use serde_json::json;
+    export_json_controlled(game, out, limit, overwrite, &std::sync::atomic::AtomicBool::new(false), &Mutex::new(&mut (|_: String| {}) as &mut (dyn FnMut(String) + Send)))
+}
 
+pub fn export_json_controlled(game: &Path, out: &Path, limit: Option<usize>, overwrite: bool, cancel: &std::sync::atomic::AtomicBool, progress: &Mutex<&mut (dyn FnMut(String) + Send)>) -> Result<serde_json::Value> {
+    use serde_json::json;
+    let started = std::time::Instant::now();
     let index = open_index(game)?;
     anyhow::ensure!(index.is_complete()?, "the search index is incomplete; run openrage index first");
     let mut indexed = index.files_with_extensions(&[".#map"])?;
@@ -1021,7 +1025,13 @@ pub fn export_json(game: &Path, out: &Path, limit: Option<usize>, overwrite: boo
         game,
         &archives,
         |rpf, entry, source| {
+            if cancel.load(Ordering::Relaxed) { return; }
             let count = found.fetch_add(1, Ordering::Relaxed) + 1;
+            if count.is_multiple_of(100) {
+                let rate = count as f64 / started.elapsed().as_secs_f64().max(0.001);
+                let eta = (selected.saturating_sub(count) as f64 / rate.max(0.001)) as u64;
+                if let Ok(mut callback) = progress.lock() { callback(format!("World: {count}/{selected} maps — {rate:.1}/s, ETA {}m {}s", eta / 60, eta % 60)); }
+            }
             let asset = super::export::source_id(&source);
             let target = out.join("maps").join(format!("{asset}.json"));
 
@@ -1078,6 +1088,7 @@ pub fn export_json(game: &Path, out: &Path, limit: Option<usize>, overwrite: boo
     );
 
     let report = json!({
+        "cancelled": cancel.load(Ordering::Relaxed),
         "source_maps_selected": selected,
         "resolved": found.load(Ordering::Relaxed),
         "written": written.load(Ordering::Relaxed),
